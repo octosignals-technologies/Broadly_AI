@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Mic, Plus, Radio, Search, Sparkles, Trash2 } from "lucide-react";
+import { Activity, Check, FileText, Headphones, Mic, Plus, Radio, Search, Sparkles, Trash2 } from "lucide-react";
 import {
   Alert,
   AudioPreviewCard,
@@ -12,11 +12,19 @@ import {
   CardHeader,
   CardTitle,
   ConfirmModal,
+  createPresetDateRange,
   DataTable,
+  DateRangePicker,
+  DateRangeValue,
+  DonutChart,
   Dropdown,
   EmptyState,
+  HorizontalBarList,
   InlineLoader,
   Input,
+  MeterBar,
+  MetricStatCard,
+  MiniTrendChart,
   Modal,
   PageLoader,
   Pagination,
@@ -44,6 +52,9 @@ export function ComponentsShowcasePage() {
   const [tableMode, setTableMode] = useState<"data" | "loading" | "empty">("data");
   const [standalonePage, setStandalonePage] = useState(2);
   const [standalonePageSize, setStandalonePageSize] = useState(10);
+  const [demoRange, setDemoRange] = useState<DateRangeValue>(() =>
+    createPresetDateRange(14, "Last 14 days")
+  );
   const [scriptText, setScriptText] = useState(
     "നമസ്കാരം പ്രിയ ശ്രോതാക്കളെ! ഇന്ന് വൈകുന്നേരം 5 മണിക്ക് നമ്മുടെ സ്പെഷ്യൽ പ്രോഗ്രാം മിസ്സ് ചെയ്യരുത്."
   );
@@ -389,6 +400,15 @@ export function ComponentsShowcasePage() {
                 { value: "announcement", label: "Standard Announcement", description: "Formal & steady pace" },
               ]}
             />
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-zinc-300">
+                Calendar Date Range Picker
+              </span>
+              <DateRangePicker value={demoRange} onChange={setDemoRange} size="md" />
+              <p className="text-[11px] text-zinc-500">
+                Selected: {demoRange.startDate} to {demoRange.endDate}
+              </p>
+            </div>
           </CardContent>
           <CardFooter>
             <Button variant="ghost">Reset</Button>
@@ -567,6 +587,100 @@ export function ComponentsShowcasePage() {
             </CardContent>
           </Card>
         </div>
+
+        {/* 8. Metrics, Charts & Quota Meters */}
+        <Card>
+          <CardHeader>
+            <CardTitle>Metrics, Charts & Quota Meters</CardTitle>
+            <CardDescription>
+              Interactive SVG trend bar chart, donut breakdown, KPI stat cards, and threshold meter bars.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <MetricStatCard
+                label="Active Scripts"
+                value={42}
+                icon={<FileText className="h-4 w-4" />}
+                badge={<Badge variant="approved">78% approved</Badge>}
+                subtext="33 ready for Voice Studio"
+              />
+              <MetricStatCard
+                label="Audio Takes"
+                value={28}
+                icon={<Headphones className="h-4 w-4" />}
+                subtext="19m 40s on-air duration"
+              />
+              <MetricStatCard
+                label="14d Activity"
+                value={94}
+                icon={<Activity className="h-4 w-4" />}
+                subtext="61 AI drafts · 33 TTS takes"
+              />
+            </div>
+
+            <div className="grid gap-6 lg:grid-cols-12">
+              <div className="lg:col-span-7">
+                <MiniTrendChart
+                  primaryLabel="AI Requests"
+                  secondaryLabel="Audio Jobs"
+                  data={[
+                    { label: "12-15", primary: 4, secondary: 2, detail: "1:15" },
+                    { label: "12-16", primary: 7, secondary: 4, detail: "2:40" },
+                    { label: "12-17", primary: 5, secondary: 3, detail: "1:50" },
+                    { label: "12-18", primary: 9, secondary: 6, detail: "3:12" },
+                    { label: "12-19", primary: 6, secondary: 5, detail: "2:25" },
+                    { label: "12-20", primary: 11, secondary: 8, detail: "4:08" },
+                    { label: "12-21", primary: 8, secondary: 5, detail: "2:55" },
+                  ]}
+                />
+              </div>
+
+              <div className="space-y-4 lg:col-span-5">
+                <DonutChart
+                  centerLabel="Scripts"
+                  segments={[
+                    { key: "audio", label: "Audio Ready", value: 18, color: "#38bdf8" },
+                    { key: "approved", label: "Approved", value: 12, color: "#34d399" },
+                    { key: "review", label: "In Review", value: 7, color: "#fbbf24" },
+                    { key: "draft", label: "Draft", value: 5, color: "#71717a" },
+                  ]}
+                />
+                <div className="space-y-2 border-t border-white/[0.06] pt-3">
+                  <MeterBar label="Monthly AI Quota" used={145} limit={500} />
+                  <MeterBar label="Monthly TTS Seconds" used={1120} limit={1440} />
+                </div>
+              </div>
+            </div>
+
+            <div className="border-t border-white/[0.06] pt-4">
+              <p className="mb-3 text-xs font-medium text-zinc-300">
+                Ranked Horizontal Bar List (Voice IDs)
+              </p>
+              <HorizontalBarList
+                items={[
+                  {
+                    key: "sobhana",
+                    label: "Sobhana — Free Malayalam Neural",
+                    sublabel: "ml-IN-SobhanaNeural",
+                    value: 18,
+                    valueLabel: "18 takes · 6:42",
+                    badge: <Badge variant="brand">ML</Badge>,
+                  },
+                  {
+                    key: "lares",
+                    label: "Lares Studio — Bilingual",
+                    sublabel: "c49ff855-c112-4eef-b524-9547bc3fcc9f",
+                    value: 11,
+                    valueLabel: "11 takes · 4:15",
+                    badge: <Badge variant="brand">ML</Badge>,
+                    colorClass: "bg-sky-400",
+                  },
+                ]}
+              />
+            </div>
+          </CardContent>
+        </Card>
       </div>
 
       {/* Interactive Modal Demo */}

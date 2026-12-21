@@ -1,3 +1,4 @@
+from datetime import date
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -6,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app.api.v1.reporting import _safe_filename_slug
+from app.api.v1.reporting import _resolve_date_window, _safe_filename_slug
 from app.api.v1.stations import update_station
 from app.core.database import get_db
 from app.core.deps import StationContext, get_current_user, get_station_context
@@ -26,6 +27,19 @@ def _scalar_result(value):
 def test_safe_filename_slug_sanitizes_header_characters() -> None:
     assert _safe_filename_slug('Kochi FM ../../evil"name') == "kochi_fm_______evil_name"
     assert _safe_filename_slug("...") == "station"
+
+
+def test_resolve_date_window_supports_custom_dates_and_validation() -> None:
+    since, until, window_days = _resolve_date_window(
+        30, date(2026, 12, 1), date(2026, 12, 10)
+    )
+    assert since.isoformat().startswith("2026-12-01T00:00:00")
+    assert until is not None and until.isoformat().startswith("2026-12-11T00:00:00")
+    assert window_days == 10
+
+    with pytest.raises(HTTPException) as exc:
+        _resolve_date_window(30, date(2026, 12, 15), date(2026, 12, 1))
+    assert exc.value.status_code == 400
 
 
 @pytest.mark.asyncio
@@ -129,3 +143,73 @@ def test_cross_station_and_role_boundaries() -> None:
         assert audit_resp.status_code == 403
     finally:
         app.dependency_overrides.clear()
+
+
+def test_station_analytics_schema_supports_analyst_breakdowns() -> None:
+    from app.schemas.reporting import (
+        ContentTypeBreakdownOut,
+        ContributorBreakdownOut,
+        DeliveryModeBreakdownOut,
+        FormatBreakdownOut,
+        QuotaStatusOut,
+        StationAnalyticsOut,
+        VoiceUsageBreakdownOut,
+    )
+
+    out = StationAnalyticsOut(
+        station_id=uuid4(),
+        station_name="Kochi FM",
+        window_days=14,
+        total_scripts=12,
+        approved_scripts=10,
+        ai_assisted_scripts=8,
+        manual_scripts=4,
+        total_audio_assets=9,
+        total_audio_duration_seconds=320.5,
+        total_storage_bytes=1024000,
+        ai_requests_in_window=15,
+        tts_jobs_succeeded_in_window=9,
+        tts_jobs_failed_in_window=1,
+        tts_success_rate=90.0,
+        avg_tts_latency_seconds=2.45,
+        quota=QuotaStatusOut(
+            enforce_quotas=True,
+            ai_requests_used_month=15,
+            monthly_ai_requests_limit=500,
+            tts_seconds_used_month=320,
+            monthly_tts_seconds_limit=14400,
+        ),
+        by_language=[],
+        by_provider=[],
+        by_voice=[
+            VoiceUsageBreakdownOut(
+                voice_preset_id=uuid4(),
+                voice_code="ml-IN-SobhanaNeural",
+                voice_name="Sobhana",
+                provider_key="edge_tts",
+                language=SupportedLanguage.MALAYALAM,
+                jobs_succeeded=6,
+                jobs_failed=0,
+                audio_assets_count=6,
+                total_duration_seconds=210.0,
+                total_storage_bytes=640000,
+                avg_generation_seconds=2.1,
+            )
+        ],
+        by_content_type=[ContentTypeBreakdownOut(content_type="rj_link", scripts_count=7, approved_count=6)],
+        by_format=[FormatBreakdownOut(file_format="mp3", assets_count=9, total_duration_seconds=320.5, total_storage_bytes=1024000)],
+        by_delivery_mode=[DeliveryModeBreakdownOut(delivery_mode="rj_expressive", assets_count=9, total_duration_seconds=320.5)],
+        top_contributors=[
+            ContributorBreakdownOut(
+                user_id=uuid4(),
+                user_name="RJ Meera",
+                scripts_created=5,
+                ai_requests=9,
+                audio_generated=4,
+                audio_duration_seconds=140.0,
+            )
+        ],
+        daily_trend=[],
+    )
+    assert out.by_voice[0].voice_code == "ml-IN-SobhanaNeural"
+    assert out.tts_success_rate == 90.0

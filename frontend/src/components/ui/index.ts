@@ -7,7 +7,20 @@ export type { BadgeProps, BadgeVariant } from "./Badge";
 export { Button } from "./Button";
 export type { ButtonProps, ButtonSize, ButtonVariant } from "./Button";
 export { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "./Card";
+export { DonutChart, HorizontalBarList, MeterBar, MetricStatCard, MiniTrendChart } from "./Charts";
+export type {
+  DonutChartProps,
+  DonutSegment,
+  HorizontalBarItem,
+  HorizontalBarListProps,
+  MeterBarProps,
+  MetricStatCardProps,
+  MiniTrendChartProps,
+  TrendChartPoint,
+} from "./Charts";
 export { cn } from "./cn";
+export { createPresetDateRange, DateRangePicker } from "./DateRangePicker";
+export type { DateRangePickerProps, DateRangeValue } from "./DateRangePicker";
 export { Dropdown } from "./Dropdown";
 export type { DropdownOption, DropdownProps } from "./Dropdown";
 export { EmptyState } from "./EmptyState";

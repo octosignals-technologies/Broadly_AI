@@ -374,21 +374,72 @@ export interface DailyUsagePointOut {
   tts_seconds: number;
 }
 
+export interface VoiceUsageBreakdownOut {
+  voice_preset_id: string | null;
+  voice_code: string;
+  voice_name: string;
+  provider_key: string;
+  language: "ml" | "en";
+  jobs_succeeded: number;
+  jobs_failed: number;
+  audio_assets_count: number;
+  total_duration_seconds: number;
+  total_storage_bytes: number;
+  avg_generation_seconds: number | null;
+}
+
+export interface ContentTypeBreakdownOut {
+  content_type: ScriptContentType;
+  scripts_count: number;
+  approved_count: number;
+}
+
+export interface FormatBreakdownOut {
+  file_format: string;
+  assets_count: number;
+  total_duration_seconds: number;
+  total_storage_bytes: number;
+}
+
+export interface DeliveryModeBreakdownOut {
+  delivery_mode: string;
+  assets_count: number;
+  total_duration_seconds: number;
+}
+
+export interface ContributorBreakdownOut {
+  user_id: string | null;
+  user_name: string;
+  scripts_created: number;
+  ai_requests: number;
+  audio_generated: number;
+  audio_duration_seconds: number;
+}
+
 export interface StationAnalyticsOut {
   station_id: string;
   station_name: string;
   window_days: number;
   total_scripts: number;
   approved_scripts: number;
+  ai_assisted_scripts: number;
+  manual_scripts: number;
   total_audio_assets: number;
   total_audio_duration_seconds: number;
   total_storage_bytes: number;
   ai_requests_in_window: number;
   tts_jobs_succeeded_in_window: number;
   tts_jobs_failed_in_window: number;
+  tts_success_rate: number;
+  avg_tts_latency_seconds: number | null;
   quota: QuotaStatusOut;
   by_language: LanguageBreakdownOut[];
   by_provider: ProviderUsageBreakdownOut[];
+  by_voice: VoiceUsageBreakdownOut[];
+  by_content_type: ContentTypeBreakdownOut[];
+  by_format: FormatBreakdownOut[];
+  by_delivery_mode: DeliveryModeBreakdownOut[];
+  top_contributors: ContributorBreakdownOut[];
   daily_trend: DailyUsagePointOut[];
 }
 

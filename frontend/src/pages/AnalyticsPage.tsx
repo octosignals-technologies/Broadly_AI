@@ -21,9 +21,11 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  createPresetDateRange,
   DataTable,
   DataTableColumn,
-  Dropdown,
+  DateRangePicker,
+  DateRangeValue,
   EmptyState,
   Input,
   Modal,
@@ -63,7 +65,9 @@ export function AnalyticsPage() {
   const isStationAdmin = activeStation?.role === "station_admin";
   const isPlatformAdmin = Boolean(user?.is_platform_admin);
 
-  const [days, setDays] = useState("30");
+  const [dateRange, setDateRange] = useState<DateRangeValue>(() =>
+    createPresetDateRange(30, "Last 30 days")
+  );
   const [activeTab, setActiveTab] = useState<"station" | "audit" | "platform">("station");
   const [actionFilter, setActionFilter] = useState("");
 
@@ -74,9 +78,11 @@ export function AnalyticsPage() {
   const [enforceQuotas, setEnforceQuotas] = useState(true);
 
   const analyticsQuery = useQuery({
-    queryKey: ["station-analytics", stationId, days],
+    queryKey: ["station-analytics", stationId, dateRange.startDate, dateRange.endDate],
     queryFn: () =>
-      apiFetch<StationAnalyticsOut>(`/stations/${stationId}/analytics?days=${days}`),
+      apiFetch<StationAnalyticsOut>(
+        `/stations/${stationId}/analytics?start_date=${dateRange.startDate}&end_date=${dateRange.endDate}`
+      ),
     enabled: Boolean(stationId),
   });
 
@@ -91,8 +97,11 @@ export function AnalyticsPage() {
   });
 
   const platformAnalyticsQuery = useQuery({
-    queryKey: ["platform-analytics", days],
-    queryFn: () => apiFetch<PlatformAnalyticsOut>(`/admin/analytics?days=${days}`),
+    queryKey: ["platform-analytics", dateRange.startDate, dateRange.endDate],
+    queryFn: () =>
+      apiFetch<PlatformAnalyticsOut>(
+        `/admin/analytics?start_date=${dateRange.startDate}&end_date=${dateRange.endDate}`
+      ),
     enabled: Boolean(isPlatformAdmin && activeTab === "platform"),
   });
 
@@ -346,24 +355,14 @@ export function AnalyticsPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="w-36">
-            <Dropdown
-              value={days}
-              onChange={setDays}
-              options={[
-                { value: "7", label: "Last 7 days" },
-                { value: "30", label: "Last 30 days" },
-                { value: "90", label: "Last 90 days" },
-              ]}
-            />
-          </div>
+          <DateRangePicker value={dateRange} onChange={setDateRange} size="sm" />
           {stationId && (
             <Button
               size="sm"
               variant="outline"
               leftIcon={<Download className="h-3.5 w-3.5" />}
               onClick={() => {
-                window.location.href = `/api/v1/stations/${stationId}/usage/export?days=${days}`;
+                window.location.href = `/api/v1/stations/${stationId}/usage/export?start_date=${dateRange.startDate}&end_date=${dateRange.endDate}`;
               }}
             >
               Export CSV
@@ -679,7 +678,9 @@ export function AnalyticsPage() {
                 </Card>
                 <Card>
                   <CardContent className="space-y-1 p-4">
-                    <p className="text-xs text-zinc-400">Window Activity ({days}d)</p>
+                    <p className="text-xs text-zinc-400">
+                      Window Activity ({platformAnalyticsQuery.data.window_days}d)
+                    </p>
                     <p className="text-2xl font-semibold text-zinc-100">
                       {platformAnalyticsQuery.data.ai_requests_in_window} AI
                     </p>

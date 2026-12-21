@@ -45,21 +45,72 @@ class DailyUsagePointOut(BaseModel):
     tts_seconds: int
 
 
+class VoiceUsageBreakdownOut(BaseModel):
+    voice_preset_id: UUID | None = None
+    voice_code: str
+    voice_name: str
+    provider_key: str
+    language: SupportedLanguage
+    jobs_succeeded: int
+    jobs_failed: int
+    audio_assets_count: int
+    total_duration_seconds: float
+    total_storage_bytes: int
+    avg_generation_seconds: float | None = None
+
+
+class ContentTypeBreakdownOut(BaseModel):
+    content_type: str
+    scripts_count: int
+    approved_count: int
+
+
+class FormatBreakdownOut(BaseModel):
+    file_format: str
+    assets_count: int
+    total_duration_seconds: float
+    total_storage_bytes: int
+
+
+class DeliveryModeBreakdownOut(BaseModel):
+    delivery_mode: str
+    assets_count: int
+    total_duration_seconds: float
+
+
+class ContributorBreakdownOut(BaseModel):
+    user_id: UUID | None = None
+    user_name: str
+    scripts_created: int
+    ai_requests: int
+    audio_generated: int
+    audio_duration_seconds: float
+
+
 class StationAnalyticsOut(BaseModel):
     station_id: UUID
     station_name: str
     window_days: int
     total_scripts: int
     approved_scripts: int
+    ai_assisted_scripts: int = 0
+    manual_scripts: int = 0
     total_audio_assets: int
     total_audio_duration_seconds: float
     total_storage_bytes: int
     ai_requests_in_window: int
     tts_jobs_succeeded_in_window: int
     tts_jobs_failed_in_window: int
+    tts_success_rate: float = 100.0
+    avg_tts_latency_seconds: float | None = None
     quota: QuotaStatusOut
     by_language: list[LanguageBreakdownOut]
     by_provider: list[ProviderUsageBreakdownOut]
+    by_voice: list[VoiceUsageBreakdownOut] = []
+    by_content_type: list[ContentTypeBreakdownOut] = []
+    by_format: list[FormatBreakdownOut] = []
+    by_delivery_mode: list[DeliveryModeBreakdownOut] = []
+    top_contributors: list[ContributorBreakdownOut] = []
     daily_trend: list[DailyUsagePointOut]
 
 
