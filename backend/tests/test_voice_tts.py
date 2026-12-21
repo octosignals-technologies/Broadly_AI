@@ -1,0 +1,125 @@
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from app.services.tts import TTSSynthesisInput
+from app.services.tts.providers import (
+    EdgeTTSProvider,
+    LaresTTSProvider,
+    LocalStudioTTSProvider,
+)
+
+
+@pytest.mark.asyncio
+async def test_local_studio_tts_synthesizes_playable_mp3() -> None:
+    provider = LocalStudioTTSProvider()
+    res = await provider.synthesize(
+        TTSSynthesisInput(
+            text="നമസ്കാരം കൊച്ചി!",
+            language="ml",
+            voice_code="ml-studio-preview",
+            delivery_mode="rj_expressive",
+            output_format="mp3",
+            estimated_duration_seconds=3,
+        )
+    )
+    assert res.provider_key == "local_studio"
+    assert res.file_format == "mp3"
+    assert len(res.audio_bytes) > 500
+
+
+@pytest.mark.asyncio
+async def test_edge_tts_provider_streams_audio_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured = {}
+
+    class _FakeCommunicate:
+        def __init__(self, text: str, voice: str, rate: str, pitch: str) -> None:
+            captured["args"] = (text, voice, rate, pitch)
+
+        async def stream(self):
+            yield {"type": "audio", "data": b"ID3-fake-mp3-chunk-1"}
+            yield {"type": "WordBoundary", "offset": 0}
+            yield {"type": "audio", "data": b"-chunk-2"}
+
+    monkeypatch.setitem(sys.modules, "edge_tts", SimpleNamespace(Communicate=_FakeCommunicate))
+
+    provider = EdgeTTSProvider()
+    res = await provider.synthesize(
+        TTSSynthesisInput(
+            text="നമസ്കാരം കൊച്ചി!",
+            language="ml",
+            voice_code="ml-IN-SobhanaNeural",
+            delivery_mode="rj_expressive",
+            output_format="mp3",
+            speed=1.1,
+            pitch=2.0,
+            estimated_duration_seconds=3,
+        )
+    )
+    assert res.provider_key == "edge_tts"
+    assert res.file_format == "mp3"
+    assert res.audio_bytes == b"ID3-fake-mp3-chunk-1-chunk-2"
+    assert captured["args"] == ("നമസ്കാരം കൊച്ചി!", "ml-IN-SobhanaNeural", "+10%", "+10Hz")
+
+
+@pytest.mark.asyncio
+async def test_lares_tts_provider_sends_api_key_and_payload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = []
+
+    class _FakeClient:
+        def __init__(self, timeout: float, follow_redirects: bool = False) -> None:
+            self.timeout = timeout
+            self.follow_redirects = follow_redirects
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url: str, headers: dict, json: dict):
+            calls.append((url, headers, json))
+            return SimpleNamespace(status_code=200, content=b"RIFF-lares-wav-bytes", text="")
+
+    monkeypatch.setattr("app.services.tts.providers.httpx.AsyncClient", _FakeClient)
+
+    provider = LaresTTSProvider(
+        api_key="Bearer lrs_test_key", base_url="https://34-93-197-121.sslip.io/"
+    )
+    res = await provider.synthesize(
+        TTSSynthesisInput(
+            text="Hello Kochi!",
+            language="en",
+            voice_code="c49ff855-c112-4eef-b524-9547bc3fcc9f",
+            delivery_mode="rj_expressive",
+            output_format="wav",
+            speed=1.15,
+            estimated_duration_seconds=3,
+        )
+    )
+    assert res.provider_key == "lares"
+    assert res.file_format == "wav"
+    assert res.audio_bytes == b"RIFF-lares-wav-bytes"
+    assert calls[0][0] == "https://34-93-197-121.sslip.io/tts"
+    assert calls[0][1]["X-API-Key"] == "lrs_test_key"
+    assert calls[0][1]["Authorization"] == "Bearer lrs_test_key"
+    assert calls[0][2]["voice_id"] == "c49ff855-c112-4eef-b524-9547bc3fcc9f"
+    assert calls[0][2]["speed"] == 1.15
+
+    # Default voice omits voice_id override
+    await provider.synthesize(
+        TTSSynthesisInput(
+            text="നമസ്കാരം",
+            language="ml",
+            voice_code="default",
+            delivery_mode="rj_expressive",
+            output_format="mp3",
+            speed=1.0,
+            estimated_duration_seconds=2,
+        )
+    )
+    assert "voice_id" not in calls[1][2]
+    assert calls[1][2]["language"] == "ml"

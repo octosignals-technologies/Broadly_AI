@@ -1,0 +1,20 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    font-family: "Inter", "Noto Sans Malayalam", system-ui, -apple-system, sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  /* Ensure Malayalam vowel signs and stacked ligatures never clip */
+  .malayalam-text {
+    font-family: "Noto Sans Malayalam", "Inter", sans-serif;
+    line-height: 1.75;
+  }
+}

@@ -1,0 +1,43 @@
+[project]
+name = "broadly-ai-backend"
+version = "0.1.0"
+description = "Broadly AI — Multi-tenant AI radio broadcasting backend"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30.0",
+    "alembic>=1.14.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.6.0",
+    "email-validator>=2.2.0",
+    "argon2-cffi>=23.1.0",
+    "cryptography>=44.0.0",
+    "python-multipart>=0.0.17",
+    "httpx>=0.28.0",
+    "edge-tts>=6.1.12",
+    "structlog>=24.4.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.8.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "I", "UP"]
+ignore = [
+    "B008",  # FastAPI Depends/Query/Cookie/Header defaults
+    "E501",  # Handled by formatting / long Malayalam strings & docstrings
+]

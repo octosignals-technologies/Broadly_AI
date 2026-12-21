@@ -1,0 +1,283 @@
+import base64
+from xml.sax.saxutils import escape
+
+import httpx
+
+from app.core.malayalam import normalize_script_text
+from app.services.tts.audio_tools import (
+    synthesize_studio_fallback_audio,
+    transcode_audio_bytes,
+)
+from app.services.tts.base import TTSSynthesisInput, TTSSynthesisResult
+
+
+class LocalStudioTTSProvider:
+    """Offline FFmpeg audio synthesizer for local testing without external TTS billing."""
+
+    provider_key = "local_studio"
+
+    async def synthesize(self, req: TTSSynthesisInput) -> TTSSynthesisResult:
+        text = normalize_script_text(req.text)
+        audio_bytes = await synthesize_studio_fallback_audio(
+            duration_seconds=min(12, max(3, req.estimated_duration_seconds)),
+            target_format=req.output_format,
+        )
+        return TTSSynthesisResult(
+            audio_bytes=audio_bytes,
+            file_format=req.output_format,
+            provider_key=self.provider_key,
+            characters_billed=len(text),
+        )
+
+
+class EdgeTTSProvider:
+    """Free zero-key Neural TTS using Microsoft Edge Read-Aloud voices (ml-IN & en-IN)."""
+
+    provider_key = "edge_tts"
+
+    async def synthesize(self, req: TTSSynthesisInput) -> TTSSynthesisResult:
+        import edge_tts
+
+        text = normalize_script_text(req.text)
+        rate_pct = f"{round((req.speed - 1.0) * 100):+d}%"
+        pitch_hz = f"{round(req.pitch * 5):+d}Hz"
+        communicate = edge_tts.Communicate(
+            text=text,
+            voice=req.voice_code,
+            rate=rate_pct,
+            pitch=pitch_hz,
+        )
+        chunks: list[bytes] = []
+        async for chunk in communicate.stream():
+            if chunk.get("type") == "audio" and chunk.get("data"):
+                chunks.append(chunk["data"])
+        mp3_bytes = b"".join(chunks)
+        if not mp3_bytes:
+            raise RuntimeError("Edge TTS returned empty audio stream")
+
+        out_bytes = await transcode_audio_bytes(mp3_bytes, "mp3", req.output_format)
+        return TTSSynthesisResult(
+            audio_bytes=out_bytes,
+            file_format=req.output_format,
+            provider_key=self.provider_key,
+            characters_billed=len(text),
+        )
+
+
+class SarvamTTSProvider:
+    """Sarvam AI Bulbul TTS adapter (Malayalam ml-IN & English en-IN)."""
+
+    provider_key = "sarvam"
+
+    def __init__(self, api_key: str, model: str = "bulbul:v2", base_url: str | None = None) -> None:
+        self.api_key = api_key
+        self.model = model
+        self.base_url = (base_url or "https://api.sarvam.ai").rstrip("/")
+
+    async def synthesize(self, req: TTSSynthesisInput) -> TTSSynthesisResult:
+        text = normalize_script_text(req.text)
+        lang_code = "ml-IN" if req.language == "ml" else "en-IN"
+        payload = {
+            "inputs": [text[:1500]],
+            "target_language_code": lang_code,
+            "speaker": req.voice_code,
+            "pitch": req.pitch,
+            "pace": req.speed,
+            "loudness": 1.2 if req.delivery_mode == "rj_expressive" else 1.0,
+            "model": self.model,
+        }
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            res = await client.post(
+                f"{self.base_url}/text-to-speech",
+                headers={"api-subscription-key": self.api_key, "Content-Type": "application/json"},
+                json=payload,
+            )
+            res.raise_for_status()
+            data = res.json()
+
+        raw_wav = base64.b64decode(data["audios"][0])
+        out_bytes = await transcode_audio_bytes(raw_wav, "wav", req.output_format)
+        return TTSSynthesisResult(
+            audio_bytes=out_bytes,
+            file_format=req.output_format,
+            provider_key=self.provider_key,
+            characters_billed=len(text),
+        )
+
+
+class ElevenLabsTTSProvider:
+    """ElevenLabs Multilingual TTS adapter."""
+
+    provider_key = "elevenlabs"
+
+    def __init__(self, api_key: str, model: str = "eleven_multilingual_v2") -> None:
+        self.api_key = api_key
+        self.model = model
+
+    async def synthesize(self, req: TTSSynthesisInput) -> TTSSynthesisResult:
+        text = normalize_script_text(req.text)
+        stability = 0.35 if req.delivery_mode == "rj_expressive" else 0.65
+        payload = {
+            "text": text,
+            "model_id": self.model,
+            "voice_settings": {
+                "stability": stability,
+                "similarity_boost": 0.78,
+                "speed": req.speed,
+            },
+        }
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            res = await client.post(
+                f"https://api.elevenlabs.io/v1/text-to-speech/{req.voice_code}",
+                headers={"xi-api-key": self.api_key, "Content-Type": "application/json"},
+                json=payload,
+            )
+            res.raise_for_status()
+            mp3_bytes = res.content
+
+        out_bytes = await transcode_audio_bytes(mp3_bytes, "mp3", req.output_format)
+        return TTSSynthesisResult(
+            audio_bytes=out_bytes,
+            file_format=req.output_format,
+            provider_key=self.provider_key,
+            characters_billed=len(text),
+        )
+
+
+class GoogleCloudTTSProvider:
+    """Google Cloud Text-to-Speech REST adapter (ml-IN & en-IN)."""
+
+    provider_key = "google_tts"
+
+    def __init__(self, api_key: str) -> None:
+        self.api_key = api_key
+
+    async def synthesize(self, req: TTSSynthesisInput) -> TTSSynthesisResult:
+        text = normalize_script_text(req.text)
+        lang_code = "ml-IN" if req.language == "ml" else "en-IN"
+        encoding = "LINEAR16" if req.output_format == "wav" else "MP3"
+        payload = {
+            "input": {"text": text},
+            "voice": {"languageCode": lang_code, "name": req.voice_code},
+            "audioConfig": {
+                "audioEncoding": encoding,
+                "speakingRate": req.speed,
+                "pitch": req.pitch,
+            },
+        }
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            res = await client.post(
+                "https://texttospeech.googleapis.com/v1/text:synthesize",
+                params={"key": self.api_key},
+                json=payload,
+            )
+            res.raise_for_status()
+            data = res.json()
+
+        audio_bytes = base64.b64decode(data["audioContent"])
+        return TTSSynthesisResult(
+            audio_bytes=audio_bytes,
+            file_format=req.output_format,
+            provider_key=self.provider_key,
+            characters_billed=len(text),
+        )
+
+
+class AzureSpeechTTSProvider:
+    """Azure AI Speech SSML adapter (ml-IN & en-IN Neural voices)."""
+
+    provider_key = "azure_speech"
+
+    def __init__(self, api_key: str, base_url: str | None = None) -> None:
+        self.api_key = api_key
+        # base_url can hold region endpoint e.g. https://centralindia.tts.speech.microsoft.com
+        self.endpoint = (base_url or "https://centralindia.tts.speech.microsoft.com").rstrip("/")
+
+    async def synthesize(self, req: TTSSynthesisInput) -> TTSSynthesisResult:
+        text = normalize_script_text(req.text)
+        lang_code = "ml-IN" if req.language == "ml" else "en-IN"
+        rate_pct = f"{round((req.speed - 1.0) * 100):+d}%"
+        pitch_st = f"{req.pitch:+.1f}st"
+        body_xml = escape(text)
+        ssml = (
+            f"<speak version='1.0' xml:lang='{lang_code}'>"
+            f"<voice name='{escape(req.voice_code)}'>"
+            f"<prosody rate='{rate_pct}' pitch='{pitch_st}'>{body_xml}</prosody>"
+            f"</voice></speak>"
+        )
+        fmt_header = (
+            "riff-24khz-16bit-mono-pcm"
+            if req.output_format == "wav"
+            else "audio-24khz-96kbitrate-mono-mp3"
+        )
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            res = await client.post(
+                f"{self.endpoint}/cognitiveservices/v1",
+                headers={
+                    "Ocp-Apim-Subscription-Key": self.api_key,
+                    "Content-Type": "application/ssml+xml",
+                    "X-Microsoft-OutputFormat": fmt_header,
+                },
+                content=ssml.encode("utf-8"),
+            )
+            res.raise_for_status()
+            audio_bytes = res.content
+
+        return TTSSynthesisResult(
+            audio_bytes=audio_bytes,
+            file_format=req.output_format,
+            provider_key=self.provider_key,
+            characters_billed=len(text),
+        )
+
+
+class LaresTTSProvider:
+    """Lares Voice Platform TTS adapter (lares-voice-v1 WAV & MP3)."""
+
+    provider_key = "lares"
+
+    def __init__(self, api_key: str, base_url: str | None = None) -> None:
+        cleaned = api_key.strip().strip('"').strip("'")
+        for prefix in ("x-api-key:", "authorization:", "bearer "):
+            if cleaned.lower().startswith(prefix):
+                cleaned = cleaned[len(prefix) :].strip()
+        self.api_key = cleaned
+        self.base_url = (base_url or "https://34-93-197-121.sslip.io").rstrip("/")
+
+    async def synthesize(self, req: TTSSynthesisInput) -> TTSSynthesisResult:
+        text = normalize_script_text(req.text)
+        fmt = "wav" if req.output_format.lower() == "wav" else "mp3"
+        payload: dict = {
+            "text": text,
+            "format": fmt,
+            "language": req.language,
+            "speed": round(float(req.speed), 2),
+        }
+        voice_id = (req.voice_code or "").strip()
+        if voice_id and voice_id not in {"default", "ml-default"}:
+            payload["voice_id"] = voice_id
+
+        async with httpx.AsyncClient(timeout=45.0, follow_redirects=True) as client:
+            res = await client.post(
+                f"{self.base_url}/tts",
+                headers={
+                    "X-API-Key": self.api_key,
+                    "Authorization": f"Bearer {self.api_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+            if res.status_code >= 400:
+                detail = res.text[:300]
+                raise RuntimeError(f"Lares TTS failed ({res.status_code}): {detail}")
+            audio_bytes = res.content
+
+        if not audio_bytes:
+            raise RuntimeError("Lares TTS returned an empty audio stream")
+
+        return TTSSynthesisResult(
+            audio_bytes=audio_bytes,
+            file_format=fmt,
+            provider_key=self.provider_key,
+            characters_billed=len(text),
+        )
