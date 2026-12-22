@@ -72,7 +72,7 @@ export function LoginPage() {
         <Card>
           <CardHeader>
             <CardTitle>Sign in to your station</CardTitle>
-            <CardDescription>Malayalam & English Radio Production Studio</CardDescription>
+            <CardDescription>Malayalam, Tamil & English Radio Production Studio</CardDescription>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-4">

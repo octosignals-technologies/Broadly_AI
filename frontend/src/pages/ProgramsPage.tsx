@@ -18,7 +18,14 @@ import {
   useToast,
 } from "@/components/ui";
 import { useAuth } from "@/contexts/AuthContext";
-import { apiFetch, ApiError, ProgramOut } from "@/lib/api";
+import {
+  apiFetch,
+  ApiError,
+  LANGUAGE_OPTIONS,
+  ProgramOut,
+  SupportedLanguage,
+} from "@/lib/api";
+import { getLanguageLabel } from "@/lib/scriptFormat";
 
 export function ProgramsPage() {
   const { activeStation } = useAuth();
@@ -36,7 +43,7 @@ export function ProgramsPage() {
   const [slug, setSlug] = useState("");
   const [scheduleInfo, setScheduleInfo] = useState("");
   const [description, setDescription] = useState("");
-  const [defaultLanguage, setDefaultLanguage] = useState<"ml" | "en">("ml");
+  const [defaultLanguage, setDefaultLanguage] = useState<SupportedLanguage>("ml");
 
   const programsQuery = useQuery({
     queryKey: ["programs", stationId],
@@ -222,7 +229,7 @@ export function ProgramsPage() {
                   sortValue: (p) => p.default_language,
                   render: (p) => (
                     <Badge variant="brand">
-                      {p.default_language === "ml" ? "Malayalam" : "English"}
+                      {getLanguageLabel(p.default_language)}
                     </Badge>
                   ),
                 },
@@ -327,11 +334,12 @@ export function ProgramsPage() {
           <Dropdown
             label="Default Language"
             value={defaultLanguage}
-            onChange={(val) => setDefaultLanguage(val as "ml" | "en")}
-            options={[
-              { value: "ml", label: "Malayalam (മലയാളം)", badge: "ML" },
-              { value: "en", label: "English", badge: "EN" },
-            ]}
+            onChange={(val) => setDefaultLanguage(val as SupportedLanguage)}
+            options={LANGUAGE_OPTIONS.map((l) => ({
+              value: l.value,
+              label: l.label,
+              badge: l.badge,
+            }))}
           />
           <Textarea
             label="Description"

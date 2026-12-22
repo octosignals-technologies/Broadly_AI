@@ -378,7 +378,7 @@ async def get_station_analytics(
             audio_duration_seconds=round(audio_dur_by_lang[lang], 2),
             ai_requests=ai_by_lang[lang],
         )
-        for lang in (SupportedLanguage.MALAYALAM, SupportedLanguage.ENGLISH)
+        for lang in (SupportedLanguage.MALAYALAM, SupportedLanguage.TAMIL, SupportedLanguage.ENGLISH)
     ]
 
     # Fill continuous calendar days when window <= 60 days so trend graphs never collapse to a single bar

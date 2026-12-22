@@ -43,7 +43,7 @@ import {
   ProviderUsageBreakdownOut,
   StationAnalyticsOut,
 } from "@/lib/api";
-import { formatDuration } from "@/lib/scriptFormat";
+import { formatDuration, getLanguageLabel } from "@/lib/scriptFormat";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -531,22 +531,22 @@ export function AnalyticsPage() {
 
                 <Card className="lg:col-span-6">
                   <CardHeader>
-                    <CardTitle>Malayalam vs English Output</CardTitle>
+                    <CardTitle>Output by Language</CardTitle>
                     <CardDescription>
-                      Active scripts, audio inventory, and AI requests by broadcast language.
+                      Active scripts, audio inventory, and AI requests across Malayalam, Tamil & English.
                     </CardDescription>
                   </CardHeader>
-                  <CardContent className="grid gap-3 sm:grid-cols-2">
+                  <CardContent className="grid gap-3 sm:grid-cols-3">
                     {data.by_language.map((langRow) => (
                       <div
                         key={langRow.language}
                         className="rounded-xl border border-white/[0.07] bg-[#16181D] p-3.5 space-y-1.5"
                       >
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-semibold text-zinc-100">
-                            {langRow.language === "ml" ? "Malayalam (മലയാളം)" : "English"}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-xs font-semibold text-zinc-100">
+                            {getLanguageLabel(langRow.language, true)}
                           </span>
-                          <Badge variant={langRow.language === "ml" ? "brand" : "neutral"}>
+                          <Badge variant={langRow.language === "en" ? "neutral" : "brand"}>
                             {langRow.language.toUpperCase()}
                           </Badge>
                         </div>

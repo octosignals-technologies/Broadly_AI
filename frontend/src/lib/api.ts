@@ -29,11 +29,24 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   return data as T;
 }
 
+export type SupportedLanguage = "ml" | "ta" | "en";
+
+export const LANGUAGE_OPTIONS: Array<{
+  value: SupportedLanguage;
+  label: string;
+  shortLabel: string;
+  badge: string;
+}> = [
+  { value: "ml", label: "Malayalam (മലയാളം)", shortLabel: "Malayalam", badge: "ML" },
+  { value: "ta", label: "Tamil (தமிழ்)", shortLabel: "Tamil", badge: "TA" },
+  { value: "en", label: "English", shortLabel: "English", badge: "EN" },
+];
+
 export interface StationMembershipSummary {
   station_id: string;
   station_name: string;
   station_slug: string;
-  default_language: "ml" | "en";
+  default_language: SupportedLanguage;
   role: "station_admin" | "reviewer" | "rj";
 }
 
@@ -42,7 +55,7 @@ export interface UserProfile {
   email: string;
   full_name: string;
   is_platform_admin: boolean;
-  preferred_language: "ml" | "en";
+  preferred_language: SupportedLanguage;
   stations: StationMembershipSummary[];
 }
 
@@ -60,7 +73,7 @@ export interface StationOut {
   id: string;
   name: string;
   slug: string;
-  default_language: "ml" | "en";
+  default_language: SupportedLanguage;
   require_approval_before_audio: boolean;
   allow_self_approval: boolean;
   is_active: boolean;
@@ -74,7 +87,7 @@ export interface ProgramOut {
   slug: string;
   description: string | null;
   schedule_info: string | null;
-  default_language: "ml" | "en";
+  default_language: SupportedLanguage;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -123,7 +136,7 @@ export interface ScriptSummaryOut {
   program_id: string | null;
   program_name: string | null;
   title: string;
-  language: "ml" | "en";
+  language: SupportedLanguage;
   content_type: ScriptContentType;
   topic: string | null;
   target_duration_seconds: number | null;
@@ -215,7 +228,7 @@ export interface ScriptReviewOut {
 export interface ReviewQueueItemOut {
   id: string;
   title: string;
-  language: "ml" | "en";
+  language: SupportedLanguage;
   status: ScriptStatus;
   current_revision_number: number;
   estimated_duration_seconds: number;
@@ -260,7 +273,7 @@ export interface AdminUserOut {
   full_name: string;
   is_active: boolean;
   is_platform_admin: boolean;
-  preferred_language: "ml" | "en";
+  preferred_language: SupportedLanguage;
   created_at: string;
   memberships: AdminMembershipOut[];
 }
@@ -272,7 +285,7 @@ export interface StationMemberOut {
   full_name: string;
   role: "station_admin" | "reviewer" | "rj";
   is_active: boolean;
-  preferred_language: "ml" | "en";
+  preferred_language: SupportedLanguage;
 }
 
 export type DeliveryMode = "rj_expressive" | "standard_announcement";
@@ -295,7 +308,7 @@ export interface VoicePresetOut {
   provider_key: string;
   voice_code: string;
   display_name: string;
-  language: "ml" | "en";
+  language: SupportedLanguage;
   gender: string | null;
   description: string | null;
   delivery_modes: DeliveryMode[];
@@ -313,7 +326,7 @@ export interface AudioAssetOut {
   title: string;
   voice_name: string;
   provider_key: string;
-  language: "ml" | "en";
+  language: SupportedLanguage;
   delivery_mode: DeliveryMode;
   voice_config: Record<string, unknown>;
   file_format: string;
@@ -351,7 +364,7 @@ export interface QuotaStatusOut {
 }
 
 export interface LanguageBreakdownOut {
-  language: "ml" | "en";
+  language: SupportedLanguage;
   scripts_count: number;
   audio_assets_count: number;
   audio_duration_seconds: number;
@@ -379,7 +392,7 @@ export interface VoiceUsageBreakdownOut {
   voice_code: string;
   voice_name: string;
   provider_key: string;
-  language: "ml" | "en";
+  language: SupportedLanguage;
   jobs_succeeded: number;
   jobs_failed: number;
   audio_assets_count: number;
@@ -461,7 +474,7 @@ export interface PlatformStationSummaryOut {
   station_id: string;
   station_name: string;
   slug: string;
-  default_language: "ml" | "en";
+  default_language: SupportedLanguage;
   is_active: boolean;
   scripts_count: number;
   audio_assets_count: number;
@@ -491,7 +504,7 @@ export interface PronunciationOut {
   station_id: string;
   source_term: string;
   spoken_replacement: string;
-  language: "ml" | "en";
+  language: SupportedLanguage;
   notes: string | null;
   is_active: boolean;
   created_at: string;
@@ -507,7 +520,7 @@ export interface ScriptTemplateOut {
   id: string;
   station_id: string;
   name: string;
-  language: "ml" | "en";
+  language: SupportedLanguage;
   content_type: ScriptContentType;
   default_duration_seconds: number;
   topic_hint: string | null;
@@ -521,7 +534,7 @@ export interface AdminVoicePresetOut {
   provider_key: string;
   voice_code: string;
   display_name: string;
-  language: "ml" | "en";
+  language: SupportedLanguage;
   gender: string | null;
   description: string | null;
   capabilities: VoiceCapabilities;

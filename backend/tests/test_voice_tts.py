@@ -123,3 +123,11 @@ async def test_lares_tts_provider_sends_api_key_and_payload(
     )
     assert "voice_id" not in calls[1][2]
     assert calls[1][2]["language"] == "ml"
+
+
+def test_bcp47_lang_mapping_includes_tamil() -> None:
+    from app.services.tts.providers import _bcp47_lang
+
+    assert _bcp47_lang("ml") == "ml-IN"
+    assert _bcp47_lang("ta") == "ta-IN"
+    assert _bcp47_lang("en") == "en-IN"

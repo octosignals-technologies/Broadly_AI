@@ -46,16 +46,19 @@ import {
   apiFetch,
   ApiError,
   HealthResponse,
+  LANGUAGE_OPTIONS,
   ScriptSummaryOut,
   StationAnalyticsOut,
   StationOut,
+  SupportedLanguage,
   VoiceUsageBreakdownOut,
 } from "@/lib/api";
 import { estimateReadingDurationSeconds, normalizeScriptText } from "@/lib/malayalam";
-import { formatDuration, getContentTypeLabel } from "@/lib/scriptFormat";
+import { formatDuration, getContentTypeLabel, getLanguageLabel } from "@/lib/scriptFormat";
 
-const SAMPLE_SCRIPTS = {
+const SAMPLE_SCRIPTS: Record<SupportedLanguage, string> = {
   ml: "നമസ്കാരം കൊച്ചി! ഇന്നത്തെ മോർണിംഗ് ഡ്രൈവിലേക്ക് എല്ലാവർക്കും സ്വാഗതം. നല്ലൊരു മഴക്കാല പ്രഭാതത്തിൽ നമുക്ക് പുതിയ വിശേഷങ്ങളിലേക്ക് കടക്കാം.",
+  ta: "வணக்கம் சென்னை! 98.3 FM காலை நேர நிகழ்ச்சிக்கு உங்களை அன்புடன் வரவேற்கிறோம். இன்றைய முக்கிய தகவல்கள் மற்றும் இனிமையான பாடல்களுடன் இணைந்திருங்கள்.",
   en: "Good morning Kochi! You're tuned into Morning Drive on 98.3 FM. Stay with us for live traffic updates and your favorite hits coming up next.",
 };
 
@@ -84,9 +87,9 @@ export function DashboardPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [stationName, setStationName] = useState("");
   const [stationSlug, setStationSlug] = useState("");
-  const [stationLang, setStationLang] = useState<"ml" | "en">("ml");
+  const [stationLang, setStationLang] = useState<SupportedLanguage>("ml");
 
-  const [scratchLang, setScratchLang] = useState<"ml" | "en">("ml");
+  const [scratchLang, setScratchLang] = useState<SupportedLanguage>("ml");
   const [scratchText, setScratchText] = useState(SAMPLE_SCRIPTS.ml);
 
   const healthQuery = useQuery({
@@ -226,6 +229,7 @@ export function DashboardPage() {
   const languageSegments = useMemo(() => {
     const byLang = analytics?.by_language ?? [];
     const ml = byLang.find((l) => l.language === "ml");
+    const ta = byLang.find((l) => l.language === "ta");
     const en = byLang.find((l) => l.language === "en");
     return [
       {
@@ -234,6 +238,13 @@ export function DashboardPage() {
         value: ml?.scripts_count ?? 0,
         color: "#ea580c",
         sublabel: `${ml?.audio_assets_count ?? 0} audio`,
+      },
+      {
+        key: "ta",
+        label: "Tamil",
+        value: ta?.scripts_count ?? 0,
+        color: "#f59e0b",
+        sublabel: `${ta?.audio_assets_count ?? 0} audio`,
       },
       {
         key: "en",
@@ -736,7 +747,7 @@ export function DashboardPage() {
                 <div className="flex items-center justify-between px-5 py-3">
                   <dt className="text-zinc-400">Default Language</dt>
                   <dd className="font-medium text-zinc-100">
-                    {activeStationDetailQuery.data.default_language === "ml" ? "Malayalam" : "English"}
+                    {getLanguageLabel(activeStationDetailQuery.data.default_language)}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between px-5 py-3">
@@ -802,7 +813,7 @@ export function DashboardPage() {
           <div>
             <CardTitle>Script Timing & Pace Check</CardTitle>
             <CardDescription>
-              Calibrated on-air read duration for Malayalam and English radio segments.
+              Calibrated on-air read duration for Malayalam, Tamil, and English radio segments.
             </CardDescription>
           </div>
           <div className="flex items-center gap-2.5 text-xs">
@@ -821,11 +832,12 @@ export function DashboardPage() {
               <Dropdown
                 size="sm"
                 value={scratchLang}
-                onChange={(val) => setScratchLang(val as "ml" | "en")}
-                options={[
-                  { value: "ml", label: "Malayalam (മലയാളം)", badge: "ML" },
-                  { value: "en", label: "English", badge: "EN" },
-                ]}
+                onChange={(val) => setScratchLang(val as SupportedLanguage)}
+                options={LANGUAGE_OPTIONS.map((l) => ({
+                  value: l.value,
+                  label: l.label,
+                  badge: l.badge,
+                }))}
               />
             </div>
             <div className="flex flex-wrap gap-2">
@@ -835,7 +847,7 @@ export function DashboardPage() {
                 leftIcon={<Sparkles className="h-3.5 w-3.5" />}
                 onClick={() => setScratchText(SAMPLE_SCRIPTS[scratchLang])}
               >
-                Load {scratchLang === "ml" ? "Malayalam" : "English"} Sample
+                Load {getLanguageLabel(scratchLang)} Sample
               </Button>
               <Button
                 size="sm"
@@ -850,7 +862,7 @@ export function DashboardPage() {
 
           <Textarea
             rows={4}
-            placeholder="Paste or type your Malayalam / English radio segment here..."
+            placeholder="Paste or type your Malayalam / Tamil / English radio segment here..."
             value={scratchText}
             onChange={(e) => setScratchText(e.target.value)}
           />
@@ -906,7 +918,7 @@ export function DashboardPage() {
                     sortValue: (st) => st.default_language,
                     render: (st) => (
                       <Badge variant="brand">
-                        {st.default_language === "ml" ? "Malayalam" : "English"}
+                        {getLanguageLabel(st.default_language)}
                       </Badge>
                     ),
                   },
@@ -975,11 +987,11 @@ export function DashboardPage() {
           <Select
             label="Default Language"
             value={stationLang}
-            onChange={(e) => setStationLang(e.target.value as "ml" | "en")}
-            options={[
-              { value: "ml", label: "Malayalam (Primary)" },
-              { value: "en", label: "English" },
-            ]}
+            onChange={(e) => setStationLang(e.target.value as SupportedLanguage)}
+            options={LANGUAGE_OPTIONS.map((l) => ({
+              value: l.value,
+              label: l.label,
+            }))}
           />
         </div>
       </Modal>

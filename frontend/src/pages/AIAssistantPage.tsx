@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clock, Plus, Save, SlidersHorizontal, Sparkles } from "lucide-react";
+import { Clock, Mic, Plus, Save, Send, SlidersHorizontal, Sparkles } from "lucide-react";
 import {
   Alert,
   Badge,
@@ -19,6 +19,7 @@ import {
   Textarea,
   useToast,
 } from "@/components/ui";
+import { VoiceSynthesisModal } from "@/components/voice/VoiceSynthesisModal";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   AI_TONE_OPTIONS,
@@ -26,9 +27,12 @@ import {
   AIScriptGenerateResponse,
   apiFetch,
   ApiError,
+  LANGUAGE_OPTIONS,
   SCRIPT_CONTENT_TYPE_OPTIONS,
   ScriptContentType,
   ScriptDetailOut,
+  StationOut,
+  SupportedLanguage,
 } from "@/lib/api";
 import { estimateReadingDurationSeconds, normalizeScriptText } from "@/lib/malayalam";
 import { formatDuration } from "@/lib/scriptFormat";
@@ -40,12 +44,15 @@ export function AIAssistantPage() {
   const queryClient = useQueryClient();
 
   const stationId = activeStation?.station_id;
+  const isReviewer =
+    activeStation?.role === "station_admin" || activeStation?.role === "reviewer";
 
   // Modal state for structured brief form
   const [briefModalOpen, setBriefModalOpen] = useState(false);
+  const [quickVoiceScriptId, setQuickVoiceScriptId] = useState<string | null>(null);
 
   // Prompt builder fields (inside modal)
-  const [language, setLanguage] = useState<"ml" | "en">(activeStation?.default_language ?? "ml");
+  const [language, setLanguage] = useState<SupportedLanguage>(activeStation?.default_language ?? "ml");
   const [contentType, setContentType] = useState<ScriptContentType>("rj_link");
   const [tone, setTone] = useState("warm_conversational");
   const [topic, setTopic] = useState("");
@@ -65,6 +72,12 @@ export function AIAssistantPage() {
   const providerQuery = useQuery({
     queryKey: ["ai-provider", stationId],
     queryFn: () => apiFetch<AIProviderInfoOut>(`/stations/${stationId}/ai/providers`),
+    enabled: Boolean(stationId),
+  });
+
+  const stationQuery = useQuery({
+    queryKey: ["station", stationId],
+    queryFn: () => apiFetch<StationOut>(`/stations/${stationId}`),
     enabled: Boolean(stationId),
   });
 
@@ -110,10 +123,10 @@ export function AIAssistantPage() {
   });
 
   const saveDraftMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async (nextStep: "draft" | "submit" | "voice") => {
       if (!stationId || !genResult) throw new Error("No draft to save");
       const dur = Math.min(600, Math.max(10, Number(targetDuration) || 30));
-      return apiFetch<ScriptDetailOut>(`/stations/${stationId}/scripts`, {
+      const created = await apiFetch<ScriptDetailOut>(`/stations/${stationId}/scripts`, {
         method: "POST",
         body: JSON.stringify({
           title: editableTitle.trim() || topic.trim(),
@@ -126,14 +139,33 @@ export function AIAssistantPage() {
           ai_model_used: genResult.is_mock_fallback ? "local_template" : "ai_assistant",
         }),
       });
+      if (nextStep === "submit") {
+        return apiFetch<ScriptDetailOut>(`/stations/${stationId}/scripts/${created.id}/submit`, {
+          method: "POST",
+          body: JSON.stringify({ note: null }),
+        });
+      }
+      return created;
     },
-    onSuccess: async (created) => {
+    onSuccess: async (created, nextStep) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["scripts", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["review-queue", stationId] }),
+      ]);
+      if (nextStep === "voice") {
+        toast({
+          title: "Saved! Choose a voice to generate audio",
+          description: `"${created.title}" (Rev v1) is ready.`,
+          variant: "success",
+        });
+        setQuickVoiceScriptId(created.id);
+        return;
+      }
       toast({
-        title: "AI draft saved to library",
+        title: nextStep === "submit" ? "Saved & submitted for review" : "AI draft saved to library",
         description: `Opened "${created.title}" (Rev v1).`,
         variant: "success",
       });
-      await queryClient.invalidateQueries({ queryKey: ["scripts", stationId] });
       navigate(`/scripts/${created.id}`);
     },
     onError: (err) => {
@@ -145,6 +177,9 @@ export function AIAssistantPage() {
     },
   });
 
+  const requiresApproval = stationQuery.data?.require_approval_before_audio ?? true;
+  const canQuickVoice = isReviewer || !requiresApproval;
+
   const estSeconds = estimateReadingDurationSeconds(editableDraft, language);
 
   return (
@@ -155,7 +190,7 @@ export function AIAssistantPage() {
             AI Script Assistant
           </h1>
           <p className="text-xs text-zinc-400">
-            Generate structured Malayalam & English radio drafts while keeping full editorial control.
+            Generate structured Malayalam, Tamil & English radio drafts while keeping full editorial control.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -183,7 +218,7 @@ export function AIAssistantPage() {
             <EmptyState
               icon={<Sparkles className="h-5 w-5 text-orange-400" />}
               title="Ready to draft your next broadcast segment"
-              description="Open the Broadcast Brief modal to pick Malayalam or English, tone, duration, and must-keep phrases. Generated text is always labeled as a draft for RJ review."
+              description="Open the Broadcast Brief modal to pick Malayalam, Tamil, or English, tone, duration, and must-keep phrases. Generated text is always labeled as a draft for RJ review."
               action={
                 <Button
                   size="sm"
@@ -262,18 +297,40 @@ export function AIAssistantPage() {
             />
           </CardContent>
 
-          <CardFooter className="justify-between">
+          <CardFooter className="flex-wrap justify-between gap-2">
             <span className="text-[11px] text-zinc-500">
               AI-generated content stays labeled as a draft for RJ review.
             </span>
-            <Button
-              loading={saveDraftMutation.isPending}
-              disabled={!editableDraft.trim()}
-              leftIcon={<Save className="h-3.5 w-3.5" />}
-              onClick={() => saveDraftMutation.mutate()}
-            >
-              Save to Script Library (Draft v1)
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                loading={saveDraftMutation.isPending && saveDraftMutation.variables === "draft"}
+                disabled={!editableDraft.trim()}
+                leftIcon={<Save className="h-3.5 w-3.5" />}
+                onClick={() => saveDraftMutation.mutate("draft")}
+              >
+                Save Draft (v1)
+              </Button>
+              {canQuickVoice ? (
+                <Button
+                  loading={saveDraftMutation.isPending && saveDraftMutation.variables === "voice"}
+                  disabled={!editableDraft.trim()}
+                  leftIcon={<Mic className="h-3.5 w-3.5" />}
+                  onClick={() => saveDraftMutation.mutate("voice")}
+                >
+                  Save & Generate Voice
+                </Button>
+              ) : (
+                <Button
+                  loading={saveDraftMutation.isPending && saveDraftMutation.variables === "submit"}
+                  disabled={!editableDraft.trim()}
+                  leftIcon={<Send className="h-3.5 w-3.5" />}
+                  onClick={() => saveDraftMutation.mutate("submit")}
+                >
+                  Save & Submit for Review
+                </Button>
+              )}
+            </div>
           </CardFooter>
         </Card>
       )}
@@ -313,11 +370,12 @@ export function AIAssistantPage() {
             <Dropdown
               label="Language"
               value={language}
-              onChange={(val) => setLanguage(val as "ml" | "en")}
-              options={[
-                { value: "ml", label: "Malayalam (മലയാളം)", badge: "ML" },
-                { value: "en", label: "English", badge: "EN" },
-              ]}
+              onChange={(val) => setLanguage(val as SupportedLanguage)}
+              options={LANGUAGE_OPTIONS.map((l) => ({
+                value: l.value,
+                label: l.label,
+                badge: l.badge,
+              }))}
             />
             <Dropdown
               label="Content Type"
@@ -384,6 +442,11 @@ export function AIAssistantPage() {
           </div>
         </div>
       </Modal>
+      <VoiceSynthesisModal
+        open={Boolean(quickVoiceScriptId)}
+        onClose={() => setQuickVoiceScriptId(null)}
+        initialScriptId={quickVoiceScriptId ?? ""}
+      />
     </div>
   );
 }

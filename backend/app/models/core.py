@@ -32,6 +32,7 @@ class StationRole(enum.StrEnum):
 
 class SupportedLanguage(enum.StrEnum):
     MALAYALAM = "ml"
+    TAMIL = "ta"
     ENGLISH = "en"
 
 

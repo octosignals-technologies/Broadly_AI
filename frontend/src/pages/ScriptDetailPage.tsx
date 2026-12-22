@@ -36,21 +36,29 @@ import {
   Textarea,
   useToast,
 } from "@/components/ui";
+import { VoiceSynthesisModal } from "@/components/voice/VoiceSynthesisModal";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   AIScriptTransformResponse,
   apiFetch,
   ApiError,
   AudioAssetOut,
+  LANGUAGE_OPTIONS,
   SCRIPT_CONTENT_TYPE_OPTIONS,
   ScriptContentType,
   ScriptDetailOut,
   ScriptReviewOut,
   ScriptRevisionOut,
+  SupportedLanguage,
   TransformAction,
 } from "@/lib/api";
 import { estimateReadingDurationSeconds, normalizeScriptText } from "@/lib/malayalam";
-import { formatDuration, getContentTypeLabel, getScriptStatusMeta } from "@/lib/scriptFormat";
+import {
+  formatDuration,
+  getContentTypeLabel,
+  getLanguageLabel,
+  getScriptStatusMeta,
+} from "@/lib/scriptFormat";
 
 export function ScriptDetailPage() {
   const { scriptId } = useParams<{ scriptId: string }>();
@@ -64,7 +72,7 @@ export function ScriptDetailPage() {
     activeStation?.role === "station_admin" || activeStation?.role === "reviewer";
 
   const [title, setTitle] = useState("");
-  const [language, setLanguage] = useState<"ml" | "en">("ml");
+  const [language, setLanguage] = useState<SupportedLanguage>("ml");
   const [contentType, setContentType] = useState<ScriptContentType>("rj_link");
   const [topic, setTopic] = useState("");
   const [targetDuration, setTargetDuration] = useState("");
@@ -74,10 +82,12 @@ export function ScriptDetailPage() {
   const [inspectRevision, setInspectRevision] = useState<ScriptRevisionOut | null>(null);
   const [detailsModalOpen, setDetailsModalOpen] = useState(false);
   const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
+  const [voiceModalOpen, setVoiceModalOpen] = useState(false);
 
   // AI Transform modal state
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [aiAction, setAiAction] = useState<TransformAction>("conversational");
+  const [aiTargetLang, setAiTargetLang] = useState<SupportedLanguage>("en");
   const [aiInstructions, setAiInstructions] = useState("");
   const [aiPreview, setAiPreview] = useState<AIScriptTransformResponse | null>(null);
   const [appliedAiModel, setAppliedAiModel] = useState<string | null>(null);
@@ -258,8 +268,7 @@ export function ScriptDetailPage() {
         body: JSON.stringify({
           action: aiAction,
           source_text: normalizeScriptText(content),
-          target_language:
-            aiAction === "translate" ? (language === "ml" ? "en" : "ml") : language,
+          target_language: aiAction === "translate" ? aiTargetLang : language,
           target_duration_seconds: targetDuration ? Number(targetDuration) : null,
           instructions: aiInstructions.trim() || null,
         }),
@@ -371,15 +380,14 @@ export function ScriptDetailPage() {
             </Button>
           )}
           {!script.is_archived && (
-            <Link to={`/voice-studio?scriptId=${script.id}`}>
-              <Button
-                size="sm"
-                variant={isApprovedStage || (!canReview && !canSubmit) ? "primary" : "secondary"}
-                leftIcon={<Mic className="h-3.5 w-3.5" />}
-              >
-                Generate Voice
-              </Button>
-            </Link>
+            <Button
+              size="sm"
+              variant={isApprovedStage || (!canReview && !canSubmit) ? "primary" : "secondary"}
+              leftIcon={<Mic className="h-3.5 w-3.5" />}
+              onClick={() => setVoiceModalOpen(true)}
+            >
+              Generate Voice
+            </Button>
           )}
           <div className="hidden h-5 w-px bg-white/[0.08] sm:block" />
           <Button
@@ -462,7 +470,9 @@ export function ScriptDetailPage() {
             {/* Compact Read-Only Script Metadata Strip (Edit via Modal) */}
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#16181D] px-3.5 py-2.5 text-xs">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <Badge variant="brand">{language === "ml" ? "Malayalam (ML)" : "English (EN)"}</Badge>
+                <Badge variant="brand">
+                  {getLanguageLabel(language)} ({language.toUpperCase()})
+                </Badge>
                 <Badge variant="neutral">{getContentTypeLabel(contentType)}</Badge>
                 {topic && <span className="truncate text-zinc-400">· {topic}</span>}
               </div>
@@ -559,11 +569,20 @@ export function ScriptDetailPage() {
                     </p>
                   </div>
                   {!script.is_archived && (
-                    <Link to={`/voice-studio?scriptId=${script.id}`} className="inline-block">
-                      <Button size="sm" variant="secondary" leftIcon={<Mic className="h-3.5 w-3.5" />}>
-                        Open Voice Studio
+                    <div className="flex flex-wrap justify-center gap-2">
+                      <Button
+                        size="sm"
+                        leftIcon={<Mic className="h-3.5 w-3.5" />}
+                        onClick={() => setVoiceModalOpen(true)}
+                      >
+                        Quick Voice
                       </Button>
-                    </Link>
+                      <Link to={`/voice-studio?scriptId=${script.id}`} className="inline-block">
+                        <Button size="sm" variant="secondary">
+                          Open Voice Studio
+                        </Button>
+                      </Link>
+                    </div>
                   )}
                 </div>
               ) : (
@@ -863,7 +882,7 @@ export function ScriptDetailPage() {
                   onClick={() => {
                     setContent(aiPreview.content);
                     if (aiAction === "translate") {
-                      setLanguage(language === "ml" ? "en" : "ml");
+                      setLanguage(aiTargetLang);
                     }
                     setChangeNote(`AI ${aiAction}`);
                     setAppliedAiModel(
@@ -896,13 +915,22 @@ export function ScriptDetailPage() {
                 { value: "simplify", label: "Simplify for On-Air Read" },
                 { value: "shorten", label: "Shorten Script" },
                 { value: "expand", label: "Expand Script" },
-                {
-                  value: "translate",
-                  label: language === "ml" ? "Adapt to English" : "Adapt to Malayalam",
-                },
+                { value: "translate", label: "Adapt / Translate Language" },
                 { value: "alt_openings_closings", label: "Alternative Openings & Closings" },
               ]}
             />
+            {aiAction === "translate" && (
+              <Dropdown
+                label="Target Language"
+                value={aiTargetLang}
+                onChange={(val) => setAiTargetLang(val as SupportedLanguage)}
+                options={LANGUAGE_OPTIONS.map((l) => ({
+                  value: l.value,
+                  label: l.label,
+                  badge: l.badge,
+                }))}
+              />
+            )}
             <Input
               label="Extra Instructions (Optional)"
               placeholder="e.g. Keep Kochi Metro mention intact"
@@ -962,11 +990,12 @@ export function ScriptDetailPage() {
             <Dropdown
               label="Language"
               value={language}
-              onChange={(val) => setLanguage(val as "ml" | "en")}
-              options={[
-                { value: "ml", label: "Malayalam (മലയാളം)", badge: "ML" },
-                { value: "en", label: "English", badge: "EN" },
-              ]}
+              onChange={(val) => setLanguage(val as SupportedLanguage)}
+              options={LANGUAGE_OPTIONS.map((l) => ({
+                value: l.value,
+                label: l.label,
+                badge: l.badge,
+              }))}
             />
             <Input
               label="Target Duration (sec)"
@@ -991,6 +1020,13 @@ export function ScriptDetailPage() {
           />
         </div>
       </Modal>
+
+      <VoiceSynthesisModal
+        open={voiceModalOpen}
+        onClose={() => setVoiceModalOpen(false)}
+        initialScriptId={script.id}
+        onCompleted={() => setInspectorTab("audio")}
+      />
     </div>
   );
 }

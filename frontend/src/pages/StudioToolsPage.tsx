@@ -22,11 +22,13 @@ import { useAuth } from "@/contexts/AuthContext";
 import {
   apiFetch,
   ApiError,
+  LANGUAGE_OPTIONS,
   PronunciationOut,
   PronunciationPreviewResponse,
   SCRIPT_CONTENT_TYPE_OPTIONS,
   ScriptContentType,
   ScriptTemplateOut,
+  SupportedLanguage,
 } from "@/lib/api";
 import { formatDuration, getContentTypeLabel } from "@/lib/scriptFormat";
 
@@ -42,13 +44,13 @@ export function StudioToolsPage() {
   const [addRuleOpen, setAddRuleOpen] = useState(false);
   const [sourceTerm, setSourceTerm] = useState("");
   const [spokenReplacement, setSpokenReplacement] = useState("");
-  const [ruleLang, setRuleLang] = useState<"ml" | "en">(activeStation?.default_language ?? "ml");
+  const [ruleLang, setRuleLang] = useState<SupportedLanguage>(activeStation?.default_language ?? "ml");
   const [ruleNotes, setRuleNotes] = useState("");
   const [deleteRuleTarget, setDeleteRuleTarget] = useState<PronunciationOut | null>(null);
 
   // Pronunciation test preview modal
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [previewLang, setPreviewLang] = useState<"ml" | "en">("ml");
+  const [previewLang, setPreviewLang] = useState<SupportedLanguage>("ml");
   const [previewSample, setPreviewSample] = useState(
     "നമസ്കാരം! Vyttila ജംഗ്ഷനിലും Edappally ഭാഗത്തും ചെറിയ തിരക്കുണ്ട്."
   );
@@ -57,7 +59,7 @@ export function StudioToolsPage() {
   // Template modals
   const [addTplOpen, setAddTplOpen] = useState(false);
   const [tplName, setTplName] = useState("");
-  const [tplLang, setTplLang] = useState<"ml" | "en">(activeStation?.default_language ?? "ml");
+  const [tplLang, setTplLang] = useState<SupportedLanguage>(activeStation?.default_language ?? "ml");
   const [tplType, setTplType] = useState<ScriptContentType>("rj_link");
   const [tplDuration, setTplDuration] = useState("30");
   const [tplTopicHint, setTplTopicHint] = useState("");
@@ -186,7 +188,7 @@ export function StudioToolsPage() {
         <div>
           <h1 className="text-lg font-semibold tracking-tight text-zinc-100">Studio Kit</h1>
           <p className="text-xs text-zinc-400">
-            Configure station pronunciation overrides for Malayalam/Manglish TTS and reusable script templates.
+            Configure station pronunciation overrides for Malayalam/Tamil/Manglish TTS and reusable script templates.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -444,11 +446,12 @@ export function StudioToolsPage() {
           <Dropdown
             label="Applies To Language"
             value={ruleLang}
-            onChange={(v) => setRuleLang(v as "ml" | "en")}
-            options={[
-              { value: "ml", label: "Malayalam (മലയാളം)", badge: "ML" },
-              { value: "en", label: "English", badge: "EN" },
-            ]}
+            onChange={(v) => setRuleLang(v as SupportedLanguage)}
+            options={LANGUAGE_OPTIONS.map((l) => ({
+              value: l.value,
+              label: l.label,
+              badge: l.badge,
+            }))}
           />
           <Input
             label="Notes (Optional)"
@@ -485,11 +488,12 @@ export function StudioToolsPage() {
           <Dropdown
             label="Language"
             value={previewLang}
-            onChange={(v) => setPreviewLang(v as "ml" | "en")}
-            options={[
-              { value: "ml", label: "Malayalam (മലയാളം)", badge: "ML" },
-              { value: "en", label: "English", badge: "EN" },
-            ]}
+            onChange={(v) => setPreviewLang(v as SupportedLanguage)}
+            options={LANGUAGE_OPTIONS.map((l) => ({
+              value: l.value,
+              label: l.label,
+              badge: l.badge,
+            }))}
           />
           <Textarea
             label="Sample Script"
@@ -543,11 +547,12 @@ export function StudioToolsPage() {
             <Dropdown
               label="Language"
               value={tplLang}
-              onChange={(v) => setTplLang(v as "ml" | "en")}
-              options={[
-                { value: "ml", label: "Malayalam", badge: "ML" },
-                { value: "en", label: "English", badge: "EN" },
-              ]}
+              onChange={(v) => setTplLang(v as SupportedLanguage)}
+              options={LANGUAGE_OPTIONS.map((l) => ({
+                value: l.value,
+                label: l.shortLabel,
+                badge: l.badge,
+              }))}
             />
             <Dropdown
               label="Category"

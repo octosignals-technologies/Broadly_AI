@@ -2,17 +2,27 @@ from app.services.llm.base import ScriptGenerationInput, ScriptTransformInput
 
 
 def _language_label(lang: str) -> str:
-    return "Malayalam (മലയാളം)" if lang == "ml" else "English"
+    if lang == "ml":
+        return "Malayalam (മലയാളം)"
+    if lang == "ta":
+        return "Tamil (தமிழ்)"
+    return "English"
 
 
 def build_generation_prompts(req: ScriptGenerationInput) -> tuple[str, str]:
-    """Construct system and user prompts tailored for Malayalam/English radio broadcasting."""
-    lang_guidance = (
-        "Write in natural, conversational Kerala FM radio Malayalam (colloquial spoken style, not stiff newspaper prose). "
-        "Keep brand names, English loanwords, or Manglish phrases natural where appropriate for an RJ."
-        if req.language == "ml"
-        else "Write in crisp, natural Indian FM radio English suitable for on-air spoken delivery."
-    )
+    """Construct system and user prompts tailored for Malayalam/Tamil/English radio broadcasting."""
+    if req.language == "ml":
+        lang_guidance = (
+            "Write in natural, conversational Kerala FM radio Malayalam (colloquial spoken style, not stiff newspaper prose). "
+            "Keep brand names, English loanwords, or Manglish phrases natural where appropriate for an RJ."
+        )
+    elif req.language == "ta":
+        lang_guidance = (
+            "Write in natural, conversational Tamil FM radio style (warm spoken Chennai/Tamil Nadu RJ flow, not stiff formal prose). "
+            "Keep brand names, English loanwords, or Tanglish phrases natural where appropriate for an RJ."
+        )
+    else:
+        lang_guidance = "Write in crisp, natural Indian FM radio English suitable for on-air spoken delivery."
 
     system_prompt = (
         "You are an experienced radio scriptwriter assisting an RJ at a radio station. "
@@ -60,7 +70,7 @@ def build_transform_prompts(req: ScriptTransformInput) -> tuple[str, str]:
 
     instruction = action_map.get(req.action, action_map["rewrite"])
     system_prompt = (
-        "You are an expert bilingual (Malayalam and English) radio script editor. "
+        "You are an expert multilingual (Malayalam, Tamil, and English) radio script editor. "
         "Do not invent unverified facts or alter names/brands. "
         "Return ONLY valid JSON: {\"drafts\": [\"<transformed text>\"]} with no markdown fences."
     )

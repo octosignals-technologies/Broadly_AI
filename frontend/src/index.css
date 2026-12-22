@@ -8,13 +8,13 @@
   }
 
   body {
-    font-family: "Inter", "Noto Sans Malayalam", system-ui, -apple-system, sans-serif;
+    font-family: "Inter", "Noto Sans Malayalam", "Noto Sans Tamil", system-ui, -apple-system, sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
-  /* Ensure Malayalam vowel signs and stacked ligatures never clip */
+  /* Ensure Malayalam & Tamil vowel signs and stacked ligatures never clip */
   .malayalam-text {
-    font-family: "Noto Sans Malayalam", "Inter", sans-serif;
+    font-family: "Noto Sans Malayalam", "Noto Sans Tamil", "Inter", sans-serif;
     line-height: 1.75;
   }
 }

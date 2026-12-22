@@ -19,7 +19,7 @@ import {
   useToast,
 } from "@/components/ui";
 import { useAuth } from "@/contexts/AuthContext";
-import { apiFetch, ApiError, StationMemberOut } from "@/lib/api";
+import { apiFetch, ApiError, LANGUAGE_OPTIONS, StationMemberOut, SupportedLanguage } from "@/lib/api";
 
 export function TeamPage() {
   const { user, activeStation } = useAuth();
@@ -34,7 +34,7 @@ export function TeamPage() {
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<"rj" | "reviewer">("rj");
-  const [lang, setLang] = useState<"ml" | "en">("ml");
+  const [lang, setLang] = useState<SupportedLanguage>("ml");
   const [deactivateTarget, setDeactivateTarget] = useState<StationMemberOut | null>(null);
 
   if (!isStationAdmin) {
@@ -166,9 +166,7 @@ export function TeamPage() {
                   key: "lang",
                   header: "Language",
                   render: (m) => (
-                    <Badge variant="brand">
-                      {m.preferred_language === "ml" ? "ML" : "EN"}
-                    </Badge>
+                    <Badge variant="brand">{m.preferred_language.toUpperCase()}</Badge>
                   ),
                 },
                 {
@@ -254,11 +252,12 @@ export function TeamPage() {
           <Dropdown
             label="Preferred Language"
             value={lang}
-            onChange={(v) => setLang(v as "ml" | "en")}
-            options={[
-              { value: "ml", label: "Malayalam", badge: "ML" },
-              { value: "en", label: "English", badge: "EN" },
-            ]}
+            onChange={(v) => setLang(v as SupportedLanguage)}
+            options={LANGUAGE_OPTIONS.map((l) => ({
+              value: l.value,
+              label: l.shortLabel,
+              badge: l.badge,
+            }))}
           />
         </div>
       </Modal>

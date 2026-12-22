@@ -38,5 +38,5 @@ async def health_check(db: AsyncSession = Depends(get_db)) -> dict:
             "job_queue": db_ok,
             "media_storage": storage_ok,
         },
-        "languages": ["ml", "en"],
+        "languages": ["ml", "ta", "en"],
     }

@@ -1,5 +1,11 @@
 import { BadgeVariant } from "@/components/ui";
-import { SCRIPT_CONTENT_TYPE_OPTIONS, ScriptContentType, ScriptStatus } from "./api";
+import {
+  LANGUAGE_OPTIONS,
+  SCRIPT_CONTENT_TYPE_OPTIONS,
+  ScriptContentType,
+  ScriptStatus,
+  SupportedLanguage,
+} from "./api";
 
 export function formatDuration(seconds: number): string {
   const mins = Math.floor(seconds / 60);
@@ -35,4 +41,10 @@ export function getContentTypeLabel(contentType: ScriptContentType): string {
   return (
     SCRIPT_CONTENT_TYPE_OPTIONS.find((opt) => opt.value === contentType)?.label ?? contentType
   );
+}
+
+export function getLanguageLabel(language: SupportedLanguage, includeNative = false): string {
+  const found = LANGUAGE_OPTIONS.find((opt) => opt.value === language);
+  if (!found) return language.toUpperCase();
+  return includeNative ? found.label : found.shortLabel;
 }

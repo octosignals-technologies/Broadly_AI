@@ -335,28 +335,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
 
             {user && user.stations.length > 0 ? (
-              <div className="flex items-center gap-2.5">
-                <div className="w-48 sm:w-52">
-                  <Dropdown
-                    size="sm"
-                    subtle
-                    searchable={user.stations.length > 4}
-                    searchPlaceholder="Switch station..."
-                    value={activeStation?.station_id ?? ""}
-                    onChange={(stationId) => setActiveStationId(stationId)}
-                    options={user.stations.map((s) => ({
-                      value: s.station_id,
-                      label: s.station_name,
-                      badge: s.role === "station_admin" ? "ADMIN" : s.role.toUpperCase(),
-                      keywords: `${s.station_name} ${s.station_slug} ${s.role}`,
-                    }))}
-                  />
-                </div>
-                {activeStation && (
-                  <span className="hidden text-xs text-zinc-500 sm:inline">
-                    / {activeStation.default_language === "ml" ? "ML · EN" : "EN · ML"}
-                  </span>
-                )}
+              <div className="w-48 sm:w-52">
+                <Dropdown
+                  size="sm"
+                  subtle
+                  searchable={user.stations.length > 4}
+                  searchPlaceholder="Switch station..."
+                  value={activeStation?.station_id ?? ""}
+                  onChange={(stationId) => setActiveStationId(stationId)}
+                  options={user.stations.map((s) => ({
+                    value: s.station_id,
+                    label: s.station_name,
+                    badge: s.role === "station_admin" ? "ADMIN" : s.role.toUpperCase(),
+                    keywords: `${s.station_name} ${s.station_slug} ${s.role}`,
+                  }))}
+                />
               </div>
             ) : (
               <span className="text-xs font-semibold text-zinc-200">Broadly AI</span>

@@ -27,6 +27,28 @@ async def test_mock_llm_generates_malayalam_variations() -> None:
 
 
 @pytest.mark.asyncio
+async def test_mock_llm_generates_tamil_variations() -> None:
+    provider = MockLLMProvider()
+    res = await provider.generate_scripts(
+        ScriptGenerationInput(
+            station_name="Chennai FM 98.3",
+            program_name="Chennai Morning Drive",
+            language="ta",
+            content_type="rj_link",
+            topic="Metro rain & filter coffee",
+            target_duration_seconds=30,
+            tone="warm_conversational",
+            preserve_phrases="Chennai Metro",
+            variations=2,
+        )
+    )
+    assert res.provider == "mock"
+    assert len(res.drafts) == 2
+    assert "Chennai Metro" in res.drafts[0]
+    assert "வணக்கம்" in res.drafts[0]
+
+
+@pytest.mark.asyncio
 async def test_mock_llm_transforms() -> None:
     provider = MockLLMProvider()
     shortened = await provider.transform_script(

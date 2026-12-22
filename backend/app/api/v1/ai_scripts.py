@@ -53,7 +53,7 @@ async def get_active_ai_provider(
     return AIProviderInfoOut(
         configured=not is_mock,
         is_mock_fallback=is_mock,
-        supported_languages=["ml", "en"],
+        supported_languages=["ml", "ta", "en"],
     )
 
 

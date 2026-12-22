@@ -34,6 +34,7 @@ import {
   Textarea,
   useToast,
 } from "@/components/ui";
+import { LANGUAGE_OPTIONS, SupportedLanguage } from "@/lib/api";
 import { estimateReadingDurationSeconds } from "@/lib/malayalam";
 
 export function ComponentsShowcasePage() {
@@ -46,7 +47,7 @@ export function ComponentsShowcasePage() {
   const [showOverlayLoader, setShowOverlayLoader] = useState(false);
   const [showAlert, setShowAlert] = useState(true);
 
-  const [language, setLanguage] = useState<"ml" | "en">("ml");
+  const [language, setLanguage] = useState<SupportedLanguage>("ml");
   const [selectedVoice, setSelectedVoice] = useState("ml-meera-rj");
   const [selectedMode, setSelectedMode] = useState("rj");
   const [tableMode, setTableMode] = useState<"data" | "loading" | "empty">("data");
@@ -330,11 +331,11 @@ export function ComponentsShowcasePage() {
             <Select
               label="Broadcast Language (Native Select)"
               value={language}
-              onChange={(e) => setLanguage(e.target.value as "ml" | "en")}
-              options={[
-                { value: "ml", label: "Malayalam (മലയാളം)" },
-                { value: "en", label: "English" },
-              ]}
+              onChange={(e) => setLanguage(e.target.value as SupportedLanguage)}
+              options={LANGUAGE_OPTIONS.map((l) => ({
+                value: l.value,
+                label: l.label,
+              }))}
             />
             <Input
               label="Target On-Air Slot"

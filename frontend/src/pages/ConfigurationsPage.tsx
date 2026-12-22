@@ -24,9 +24,12 @@ import {
   AdminVoicePresetOut,
   apiFetch,
   ApiError,
+  LANGUAGE_OPTIONS,
   ProviderConfigOut,
   StationOut,
+  SupportedLanguage,
 } from "@/lib/api";
+import { getLanguageLabel } from "@/lib/scriptFormat";
 
 type ConfigSection = "providers" | "voices" | "users" | "stations";
 
@@ -37,7 +40,7 @@ const SECTION_META: Record<ConfigSection, { title: string; subtitle: string }> =
   },
   voices: {
     title: "Voice Catalog",
-    subtitle: "Add custom provider voice IDs or toggle available Malayalam & English voices.",
+    subtitle: "Add custom provider voice IDs or toggle available Malayalam, Tamil & English voices.",
   },
   users: {
     title: "Users & Station Admins",
@@ -80,7 +83,7 @@ export function ConfigurationsPage() {
   const [newEmail, setNewEmail] = useState("");
   const [newFullName, setNewFullName] = useState("");
   const [newPassword, setNewPassword] = useState("");
-  const [newLang, setNewLang] = useState<"ml" | "en">("ml");
+  const [newLang, setNewLang] = useState<SupportedLanguage>("ml");
   const [newStationId, setNewStationId] = useState("");
   const [newRole, setNewRole] = useState<"station_admin" | "reviewer" | "rj">("station_admin");
   const [newIsPlatformAdmin, setNewIsPlatformAdmin] = useState(false);
@@ -97,14 +100,14 @@ export function ConfigurationsPage() {
   const [createStationOpen, setCreateStationOpen] = useState(false);
   const [stationName, setStationName] = useState("");
   const [stationSlug, setStationSlug] = useState("");
-  const [stationLang, setStationLang] = useState<"ml" | "en">("ml");
+  const [stationLang, setStationLang] = useState<SupportedLanguage>("ml");
 
   // Create voice preset modal
   const [createVoiceOpen, setCreateVoiceOpen] = useState(false);
   const [voiceProviderKey, setVoiceProviderKey] = useState("sarvam");
   const [voiceCode, setVoiceCode] = useState("");
   const [voiceDisplayName, setVoiceDisplayName] = useState("");
-  const [voiceLang, setVoiceLang] = useState<"ml" | "en">("ml");
+  const [voiceLang, setVoiceLang] = useState<SupportedLanguage>("ml");
   const [voiceGender, setVoiceGender] = useState("Female");
   const [voiceDesc, setVoiceDesc] = useState("");
 
@@ -515,10 +518,11 @@ export function ConfigurationsPage() {
                   placeholder="All languages"
                   value={voiceLangFilter}
                   onChange={setVoiceLangFilter}
-                  options={[
-                    { value: "ml", label: "Malayalam", badge: "ML" },
-                    { value: "en", label: "English", badge: "EN" },
-                  ]}
+                  options={LANGUAGE_OPTIONS.map((l) => ({
+                    value: l.value,
+                    label: l.shortLabel,
+                    badge: l.badge,
+                  }))}
                 />
               </div>
             </CardContent>
@@ -731,7 +735,7 @@ export function ConfigurationsPage() {
                   sortValue: (s) => s.default_language,
                   render: (s) => (
                     <Badge variant="brand">
-                      {s.default_language === "ml" ? "Malayalam" : "English"}
+                      {getLanguageLabel(s.default_language)}
                     </Badge>
                   ),
                 },
@@ -898,11 +902,12 @@ export function ConfigurationsPage() {
             <Dropdown
               label="Preferred Language"
               value={newLang}
-              onChange={(v) => setNewLang(v as "ml" | "en")}
-              options={[
-                { value: "ml", label: "Malayalam", badge: "ML" },
-                { value: "en", label: "English", badge: "EN" },
-              ]}
+              onChange={(v) => setNewLang(v as SupportedLanguage)}
+              options={LANGUAGE_OPTIONS.map((l) => ({
+                value: l.value,
+                label: l.shortLabel,
+                badge: l.badge,
+              }))}
             />
             <label className="flex cursor-pointer items-center gap-2 pt-6 text-xs text-zinc-200">
               <input
@@ -998,11 +1003,12 @@ export function ConfigurationsPage() {
           <Dropdown
             label="Default Language"
             value={stationLang}
-            onChange={(v) => setStationLang(v as "ml" | "en")}
-            options={[
-              { value: "ml", label: "Malayalam", badge: "ML" },
-              { value: "en", label: "English", badge: "EN" },
-            ]}
+            onChange={(v) => setStationLang(v as SupportedLanguage)}
+            options={LANGUAGE_OPTIONS.map((l) => ({
+              value: l.value,
+              label: l.shortLabel,
+              badge: l.badge,
+            }))}
           />
         </div>
       </Modal>
@@ -1062,11 +1068,12 @@ export function ConfigurationsPage() {
             <Dropdown
               label="Language"
               value={voiceLang}
-              onChange={(v) => setVoiceLang(v as "ml" | "en")}
-              options={[
-                { value: "ml", label: "Malayalam", badge: "ML" },
-                { value: "en", label: "English", badge: "EN" },
-              ]}
+              onChange={(v) => setVoiceLang(v as SupportedLanguage)}
+              options={LANGUAGE_OPTIONS.map((l) => ({
+                value: l.value,
+                label: l.shortLabel,
+                badge: l.badge,
+              }))}
             />
           </div>
           <Input

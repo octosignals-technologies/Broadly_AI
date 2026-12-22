@@ -6,7 +6,7 @@ from app.models.core import SupportedLanguage
 
 
 def normalize_script_text(text: str) -> str:
-    """Normalize Malayalam/English text to Unicode NFC for consistent storage and TTS."""
+    """Normalize Malayalam/Tamil/English text to Unicode NFC for consistent storage and TTS."""
     return unicodedata.normalize("NFC", text)
 
 
@@ -37,8 +37,8 @@ def estimate_reading_duration_seconds(text: str, language: SupportedLanguage | s
     """
     Estimate radio reading duration in seconds.
 
-    Malayalam is agglutinative (fewer spaces, longer compound words), so
-    non-whitespace character density (~11.5 chars/sec) is more accurate than
+    Malayalam and Tamil are agglutinative (fewer spaces, longer compound words),
+    so non-whitespace character density (~11.5 chars/sec) is more accurate than
     whitespace word counting. English uses ~145 words/minute.
     """
     cleaned = normalize_script_text(text).strip()
@@ -46,7 +46,7 @@ def estimate_reading_duration_seconds(text: str, language: SupportedLanguage | s
         return 0
 
     lang_val = language.value if isinstance(language, SupportedLanguage) else str(language)
-    if lang_val == SupportedLanguage.MALAYALAM.value:
+    if lang_val in {SupportedLanguage.MALAYALAM.value, SupportedLanguage.TAMIL.value}:
         non_space_chars = len("".join(cleaned.split()))
         return max(1, round(non_space_chars / 11.5))
 

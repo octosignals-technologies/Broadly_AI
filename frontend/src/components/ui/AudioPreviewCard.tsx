@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, Pause, Play, Volume2 } from "lucide-react";
+import { SupportedLanguage } from "@/lib/api";
+import { getLanguageLabel } from "@/lib/scriptFormat";
 import { Badge } from "./Badge";
 import { Button } from "./Button";
 
@@ -7,7 +9,7 @@ export interface AudioPreviewCardProps {
   title: string;
   programName?: string;
   subtitle?: string;
-  language: "ml" | "en";
+  language: SupportedLanguage;
   revisionLabel: string;
   durationSeconds: number;
   voiceName: string;
@@ -88,7 +90,7 @@ export function AudioPreviewCard({
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <h4 className="malayalam-text truncate text-sm font-medium text-zinc-100">{title}</h4>
-            <Badge variant="brand">{language === "ml" ? "Malayalam" : "English"}</Badge>
+            <Badge variant="brand">{getLanguageLabel(language)}</Badge>
             <Badge variant="generated">{revisionLabel}</Badge>
           </div>
           <p className="text-xs text-zinc-400">{metaLine}</p>

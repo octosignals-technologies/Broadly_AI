@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, Check, Clock, Copy, FileText, Plus, Search, Send } from "lucide-react";
+import { Archive, Check, Clock, Copy, FileText, Mic, Plus, Search, Send } from "lucide-react";
 import {
   Alert,
   Badge,
@@ -16,10 +16,12 @@ import {
   Textarea,
   useToast,
 } from "@/components/ui";
+import { VoiceSynthesisModal } from "@/components/voice/VoiceSynthesisModal";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   apiFetch,
   ApiError,
+  LANGUAGE_OPTIONS,
   RevisionSourceType,
   SCRIPT_CONTENT_TYPE_OPTIONS,
   ScriptContentType,
@@ -27,6 +29,8 @@ import {
   ScriptStatus,
   ScriptSummaryOut,
   ScriptTemplateOut,
+  StationOut,
+  SupportedLanguage,
 } from "@/lib/api";
 import { estimateReadingDurationSeconds, normalizeScriptText } from "@/lib/malayalam";
 import { formatDuration, getContentTypeLabel, getScriptStatusMeta } from "@/lib/scriptFormat";
@@ -47,7 +51,7 @@ export function ScriptsPage() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [title, setTitle] = useState("");
-  const [language, setLanguage] = useState<"ml" | "en">(activeStation?.default_language ?? "ml");
+  const [language, setLanguage] = useState<SupportedLanguage>(activeStation?.default_language ?? "ml");
   const [contentType, setContentType] = useState<ScriptContentType>("rj_link");
   const [sourceType, setSourceType] = useState<RevisionSourceType>("manual");
   const [topic, setTopic] = useState("");
@@ -56,6 +60,13 @@ export function ScriptsPage() {
 
   const [archiveTarget, setArchiveTarget] = useState<ScriptSummaryOut | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
+  const [quickVoiceScriptId, setQuickVoiceScriptId] = useState<string | null>(null);
+
+  const stationQuery = useQuery({
+    queryKey: ["station", stationId],
+    queryFn: () => apiFetch<StationOut>(`/stations/${stationId}`),
+    enabled: Boolean(stationId),
+  });
 
   const templatesQuery = useQuery({
     queryKey: ["script-templates", stationId],
@@ -91,10 +102,10 @@ export function ScriptsPage() {
   });
 
   const createMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async (nextStep: "draft" | "submit" | "voice") => {
       if (!stationId) throw new Error("No active station");
       const parsedTarget = targetDuration.trim() ? Number(targetDuration) : null;
-      return apiFetch<ScriptDetailOut>(`/stations/${stationId}/scripts`, {
+      const created = await apiFetch<ScriptDetailOut>(`/stations/${stationId}/scripts`, {
         method: "POST",
         body: JSON.stringify({
           title: title.trim(),
@@ -106,19 +117,38 @@ export function ScriptsPage() {
           content: normalizeScriptText(content),
         }),
       });
+      if (nextStep === "submit") {
+        return apiFetch<ScriptDetailOut>(`/stations/${stationId}/scripts/${created.id}/submit`, {
+          method: "POST",
+          body: JSON.stringify({ note: null }),
+        });
+      }
+      return created;
     },
-    onSuccess: async (created) => {
-      toast({
-        title: "Script created",
-        description: `${created.title} (Rev v1) saved.`,
-        variant: "success",
-      });
+    onSuccess: async (created, nextStep) => {
       setCreateOpen(false);
       setTitle("");
       setTopic("");
       setTargetDuration("");
       setContent("");
-      await queryClient.invalidateQueries({ queryKey: ["scripts", stationId] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["scripts", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["review-queue", stationId] }),
+      ]);
+      if (nextStep === "voice") {
+        toast({
+          title: "Script saved! Choose voice",
+          description: `${created.title} (Rev v1) ready for synthesis.`,
+          variant: "success",
+        });
+        setQuickVoiceScriptId(created.id);
+        return;
+      }
+      toast({
+        title: nextStep === "submit" ? "Script saved & submitted" : "Script created",
+        description: `${created.title} (Rev v1) saved.`,
+        variant: "success",
+      });
       navigate(`/scripts/${created.id}`);
     },
     onError: (err) => {
@@ -129,6 +159,9 @@ export function ScriptsPage() {
       });
     },
   });
+
+  const requiresApproval = stationQuery.data?.require_approval_before_audio ?? true;
+  const canQuickVoiceCreate = isReviewer || !requiresApproval;
 
   const duplicateMutation = useMutation({
     mutationFn: (scriptId: string) =>
@@ -236,7 +269,7 @@ export function ScriptsPage() {
         <div>
           <h1 className="text-lg font-semibold tracking-tight text-zinc-100">Script Library</h1>
           <p className="text-xs text-zinc-400">
-            Create, paste, review, and version Malayalam & English scripts ready for voice generation.
+            Create, paste, review, and version Malayalam, Tamil & English scripts ready for voice generation.
           </p>
         </div>
         <Button
@@ -268,10 +301,11 @@ export function ScriptsPage() {
               placeholder="All languages"
               value={languageFilter}
               onChange={setLanguageFilter}
-              options={[
-                { value: "ml", label: "Malayalam", badge: "ML" },
-                { value: "en", label: "English", badge: "EN" },
-              ]}
+              options={LANGUAGE_OPTIONS.map((l) => ({
+                value: l.value,
+                label: l.shortLabel,
+                badge: l.badge,
+              }))}
             />
           </div>
           <div className="md:col-span-3">
@@ -342,9 +376,7 @@ export function ScriptsPage() {
                   header: "Lang",
                   sortable: true,
                   sortValue: (s) => s.language,
-                  render: (s) => (
-                    <Badge variant="brand">{s.language === "ml" ? "ML" : "EN"}</Badge>
-                  ),
+                  render: (s) => <Badge variant="brand">{s.language.toUpperCase()}</Badge>,
                 },
                 {
                   key: "revision",
@@ -421,6 +453,16 @@ export function ScriptsPage() {
                             onClick={() => submitMutation.mutate(s.id)}
                           />
                         )}
+                        {!s.is_archived && (
+                          <Button
+                            size="icon"
+                            variant="secondary"
+                            title="Generate or preview voice audio"
+                            aria-label="Generate voice audio"
+                            leftIcon={<Mic className="h-3.5 w-3.5" />}
+                            onClick={() => setQuickVoiceScriptId(s.id)}
+                          />
+                        )}
                         <Button
                           size="icon"
                           variant="ghost"
@@ -463,17 +505,37 @@ export function ScriptsPage() {
               <Clock className="h-3.5 w-3.5" />
               Est. On-Air: {formatDuration(liveEstSeconds)}
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="ghost" onClick={() => setCreateOpen(false)}>
                 Cancel
               </Button>
               <Button
-                loading={createMutation.isPending}
+                variant="secondary"
+                loading={createMutation.isPending && createMutation.variables === "draft"}
                 disabled={!title.trim() || !content.trim()}
-                onClick={() => createMutation.mutate()}
+                onClick={() => createMutation.mutate("draft")}
               >
                 Save Script (v1)
               </Button>
+              {canQuickVoiceCreate ? (
+                <Button
+                  loading={createMutation.isPending && createMutation.variables === "voice"}
+                  disabled={!title.trim() || !content.trim()}
+                  leftIcon={<Mic className="h-3.5 w-3.5" />}
+                  onClick={() => createMutation.mutate("voice")}
+                >
+                  Save & Voice
+                </Button>
+              ) : (
+                <Button
+                  loading={createMutation.isPending && createMutation.variables === "submit"}
+                  disabled={!title.trim() || !content.trim()}
+                  leftIcon={<Send className="h-3.5 w-3.5" />}
+                  onClick={() => createMutation.mutate("submit")}
+                >
+                  Save & Submit
+                </Button>
+              )}
             </div>
           </div>
         }
@@ -504,11 +566,12 @@ export function ScriptsPage() {
             <Dropdown
               label="Language"
               value={language}
-              onChange={(val) => setLanguage(val as "ml" | "en")}
-              options={[
-                { value: "ml", label: "Malayalam (മലയാളം)", badge: "ML" },
-                { value: "en", label: "English", badge: "EN" },
-              ]}
+              onChange={(val) => setLanguage(val as SupportedLanguage)}
+              options={LANGUAGE_OPTIONS.map((l) => ({
+                value: l.value,
+                label: l.label,
+                badge: l.badge,
+              }))}
             />
             <Dropdown
               label="Content Type"
@@ -547,7 +610,7 @@ export function ScriptsPage() {
           </div>
 
           <Textarea
-            label="Script Text (Malayalam / English)"
+            label="Script Text (Malayalam / Tamil / English)"
             rows={6}
             placeholder="Write or paste the radio script here..."
             value={content}
@@ -565,6 +628,12 @@ export function ScriptsPage() {
         description={`"${archiveTarget?.title ?? ""}" will be moved out of the active library while preserving its revision history.`}
         confirmLabel="Archive Script"
         variant="danger"
+      />
+
+      <VoiceSynthesisModal
+        open={Boolean(quickVoiceScriptId)}
+        onClose={() => setQuickVoiceScriptId(null)}
+        initialScriptId={quickVoiceScriptId ?? ""}
       />
     </div>
   );

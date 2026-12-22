@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, CheckSquare, ExternalLink, MessageSquareWarning, XCircle } from "lucide-react";
+import { Check, CheckSquare, ExternalLink, MessageSquareWarning, Mic, XCircle } from "lucide-react";
 import {
   Alert,
   Badge,
@@ -17,6 +17,7 @@ import {
   Textarea,
   useToast,
 } from "@/components/ui";
+import { VoiceSynthesisModal } from "@/components/voice/VoiceSynthesisModal";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   apiFetch,
@@ -36,6 +37,8 @@ export function ReviewsPage() {
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [comment, setComment] = useState("");
+  const [quickVoiceScriptId, setQuickVoiceScriptId] = useState<string | null>(null);
+  const [approveAndVoicePending, setApproveAndVoicePending] = useState(false);
 
   const queueQuery = useQuery({
     queryKey: ["review-queue", stationId],
@@ -61,9 +64,13 @@ export function ReviewsPage() {
       });
     },
     onSuccess: async (updated, decision) => {
+      const openVoice = approveAndVoicePending && decision === "approve";
+      setApproveAndVoicePending(false);
       const label =
         decision === "approve"
-          ? "Script approved"
+          ? openVoice
+            ? "Approved! Pick a voice"
+            : "Script approved"
           : decision === "request_changes"
             ? "Changes requested"
             : "Script rejected";
@@ -74,11 +81,17 @@ export function ReviewsPage() {
       });
       setSelectedId(null);
       setComment("");
-      await queryClient.invalidateQueries({ queryKey: ["review-queue", stationId] });
-      await queryClient.invalidateQueries({ queryKey: ["scripts", stationId] });
-      await queryClient.invalidateQueries({ queryKey: ["notifications", stationId] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["review-queue", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["scripts", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["notifications", stationId] }),
+      ]);
+      if (openVoice) {
+        setQuickVoiceScriptId(updated.id);
+      }
     },
     onError: (err) => {
+      setApproveAndVoicePending(false);
       toast({
         title: "Review action failed",
         description: err instanceof ApiError ? err.message : "Unexpected error",
@@ -94,7 +107,7 @@ export function ReviewsPage() {
           Script Review Queue
         </h1>
         <p className="text-xs text-zinc-400">
-          Inspect submitted Malayalam & English scripts before audio generation.
+          Inspect submitted Malayalam, Tamil & English scripts before audio generation.
         </p>
       </div>
 
@@ -145,9 +158,7 @@ export function ReviewsPage() {
                 {
                   key: "language",
                   header: "Lang",
-                  render: (i) => (
-                    <Badge variant="brand">{i.language === "ml" ? "ML" : "EN"}</Badge>
-                  ),
+                  render: (i) => <Badge variant="brand">{i.language.toUpperCase()}</Badge>,
                 },
                 {
                   key: "duration",
@@ -241,11 +252,34 @@ export function ReviewsPage() {
                 </Button>
                 <Button
                   size="sm"
+                  variant="secondary"
                   leftIcon={<Check className="h-3.5 w-3.5" />}
-                  loading={decisionMutation.isPending && decisionMutation.variables === "approve"}
-                  onClick={() => decisionMutation.mutate("approve")}
+                  loading={
+                    decisionMutation.isPending &&
+                    decisionMutation.variables === "approve" &&
+                    !approveAndVoicePending
+                  }
+                  onClick={() => {
+                    setApproveAndVoicePending(false);
+                    decisionMutation.mutate("approve");
+                  }}
                 >
                   Approve
+                </Button>
+                <Button
+                  size="sm"
+                  leftIcon={<Mic className="h-3.5 w-3.5" />}
+                  loading={
+                    decisionMutation.isPending &&
+                    decisionMutation.variables === "approve" &&
+                    approveAndVoicePending
+                  }
+                  onClick={() => {
+                    setApproveAndVoicePending(true);
+                    decisionMutation.mutate("approve");
+                  }}
+                >
+                  Approve & Voice
                 </Button>
               </div>
             )}
@@ -274,6 +308,12 @@ export function ReviewsPage() {
           </div>
         ) : null}
       </Modal>
+
+      <VoiceSynthesisModal
+        open={Boolean(quickVoiceScriptId)}
+        onClose={() => setQuickVoiceScriptId(null)}
+        initialScriptId={quickVoiceScriptId ?? ""}
+      />
     </div>
   );
 }

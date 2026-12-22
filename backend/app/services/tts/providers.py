@@ -11,6 +11,11 @@ from app.services.tts.audio_tools import (
 from app.services.tts.base import TTSSynthesisInput, TTSSynthesisResult
 
 
+def _bcp47_lang(language: str) -> str:
+    """Map Broadly ISO code to regional BCP-47 speech locale."""
+    return {"ml": "ml-IN", "ta": "ta-IN"}.get(language, "en-IN")
+
+
 class LocalStudioTTSProvider:
     """Offline FFmpeg audio synthesizer for local testing without external TTS billing."""
 
@@ -76,7 +81,7 @@ class SarvamTTSProvider:
 
     async def synthesize(self, req: TTSSynthesisInput) -> TTSSynthesisResult:
         text = normalize_script_text(req.text)
-        lang_code = "ml-IN" if req.language == "ml" else "en-IN"
+        lang_code = _bcp47_lang(req.language)
         payload = {
             "inputs": [text[:1500]],
             "target_language_code": lang_code,
@@ -154,7 +159,7 @@ class GoogleCloudTTSProvider:
 
     async def synthesize(self, req: TTSSynthesisInput) -> TTSSynthesisResult:
         text = normalize_script_text(req.text)
-        lang_code = "ml-IN" if req.language == "ml" else "en-IN"
+        lang_code = _bcp47_lang(req.language)
         encoding = "LINEAR16" if req.output_format == "wav" else "MP3"
         payload = {
             "input": {"text": text},
@@ -195,7 +200,7 @@ class AzureSpeechTTSProvider:
 
     async def synthesize(self, req: TTSSynthesisInput) -> TTSSynthesisResult:
         text = normalize_script_text(req.text)
-        lang_code = "ml-IN" if req.language == "ml" else "en-IN"
+        lang_code = _bcp47_lang(req.language)
         rate_pct = f"{round((req.speed - 1.0) * 100):+d}%"
         pitch_st = f"{req.pitch:+.1f}st"
         body_xml = escape(text)
@@ -254,7 +259,7 @@ class LaresTTSProvider:
             "speed": round(float(req.speed), 2),
         }
         voice_id = (req.voice_code or "").strip()
-        if voice_id and voice_id not in {"default", "ml-default"}:
+        if voice_id and voice_id not in {"default", "ml-default", "ta-default"}:
             payload["voice_id"] = voice_id
 
         async with httpx.AsyncClient(timeout=45.0, follow_redirects=True) as client:

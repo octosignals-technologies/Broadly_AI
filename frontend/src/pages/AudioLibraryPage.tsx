@@ -17,7 +17,7 @@ import {
   useToast,
 } from "@/components/ui";
 import { useAuth } from "@/contexts/AuthContext";
-import { apiFetch, ApiError, AudioAssetOut } from "@/lib/api";
+import { apiFetch, ApiError, AudioAssetOut, LANGUAGE_OPTIONS } from "@/lib/api";
 import { formatDuration } from "@/lib/scriptFormat";
 
 export function AudioLibraryPage() {
@@ -106,10 +106,11 @@ export function AudioLibraryPage() {
               placeholder="All languages"
               value={languageFilter}
               onChange={setLanguageFilter}
-              options={[
-                { value: "ml", label: "Malayalam", badge: "ML" },
-                { value: "en", label: "English", badge: "EN" },
-              ]}
+              options={LANGUAGE_OPTIONS.map((l) => ({
+                value: l.value,
+                label: l.shortLabel,
+                badge: l.badge,
+              }))}
             />
           </div>
           <div className="sm:col-span-3">
@@ -176,9 +177,7 @@ export function AudioLibraryPage() {
                   header: "Lang",
                   sortable: true,
                   sortValue: (a) => a.language,
-                  render: (a) => (
-                    <Badge variant="brand">{a.language === "ml" ? "ML" : "EN"}</Badge>
-                  ),
+                  render: (a) => <Badge variant="brand">{a.language.toUpperCase()}</Badge>,
                 },
                 {
                   key: "revision",

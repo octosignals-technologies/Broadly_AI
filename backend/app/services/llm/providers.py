@@ -52,6 +52,17 @@ class MockLLMProvider:
                     f"ഇന്ന് നമുക്ക് '{req.topic}'{preserve} എന്ന വിഷയത്തെക്കുറിച്ച് സംസാരിക്കാം.{points} "
                     f"[AI Draft — verify local facts and timings before broadcast · ~{req.target_duration_seconds}s]"
                 )
+            elif req.language == "ta":
+                opener = (
+                    "வணக்கம் நேயர்களே!"
+                    if idx == 0
+                    else ("ஹலோ நண்பர்களே, மீண்டும் வரவேற்கிறோம்!" if idx == 1 else "வணக்கம்! இதோ இன்றைய ஸ்பெஷல் அப்டேட்!")
+                )
+                text = (
+                    f"{opener} நீங்கள் கேட்டுக்கொண்டிருப்பது {req.station_name}-இன் {show}. "
+                    f"இன்று நாம் '{req.topic}'{preserve} பற்றி பேசலாம்.{points} "
+                    f"[AI Draft — verify local facts and timings before broadcast · ~{req.target_duration_seconds}s]"
+                )
             else:
                 opener = (
                     "Hey listeners, welcome back!"
@@ -82,11 +93,12 @@ class MockLLMProvider:
             shortened = " ".join(words[: max(8, len(words) // 2)])
             out = f"{shortened}..." if len(words) > 8 else shortened
         elif req.action == "expand":
-            suffix = (
-                " കൂടുതൽ വിശേഷങ്ങളുമായി ഞങ്ങൾ ഉടൻ തിരിച്ചെത്തും, തുടർന്നും കേട്ടുകൊണ്ടിരിക്കൂ!"
-                if target_lang == "ml"
-                else " Stay tuned right here—we have plenty more coming up for you on air!"
-            )
+            if target_lang == "ml":
+                suffix = " കൂടുതൽ വിശേഷങ്ങളുമായി ഞങ്ങൾ ഉടൻ തിരിച്ചെത്തും, തുടർന്നും കേട്ടുകൊണ്ടിരിക്കൂ!"
+            elif target_lang == "ta":
+                suffix = " மேலும் பல சுவாரசிய தகவல்களுடன் தொடர்ந்து இணைந்திருங்கள்!"
+            else:
+                suffix = " Stay tuned right here—we have plenty more coming up for you on air!"
             out = f"{text}{suffix}"
         elif req.action == "alt_openings_closings":
             if target_lang == "ml":
@@ -97,6 +109,15 @@ class MockLLMProvider:
                     "Alternative Closings:\n"
                     "1. അപ്പോൾ അടുത്ത പാട്ടിന് ശേഷം വീണ്ടും കാണാം!\n"
                     "2. തുടർന്നും കേട്ടുകൊണ്ടിരിക്കൂ, നിങ്ങളോടൊപ്പം Broadly AI Studio!"
+                )
+            elif target_lang == "ta":
+                out = (
+                    "Alternative Openings:\n"
+                    "1. வணக்கம் நேயர்களே, இனிய நாள் நல்வாழ்த்துக்கள்!\n"
+                    "2. ஹலோ நண்பர்களே, உங்கள் விருப்பமான நிகழ்ச்சிக்கு வரவேற்கிறோம்!\n\n"
+                    "Alternative Closings:\n"
+                    "1. அடுத்த பாடலுக்குப் பிறகு மீண்டும் சந்திக்கலாம்!\n"
+                    "2. தொடர்ந்து கேட்டுக்கொண்டே இருங்கள், இது உங்கள் Broadly AI Studio!"
                 )
             else:
                 out = (
@@ -110,10 +131,17 @@ class MockLLMProvider:
         elif req.action == "translate":
             if target_lang == "ml":
                 out = f"[Malayalam Draft Adaptation] നമസ്കാരം ശ്രോതാക്കളെ! ({text})"
+            elif target_lang == "ta":
+                out = f"[Tamil Draft Adaptation] வணக்கம் நேயர்களே! ({text})"
             else:
                 out = f"[English Draft Adaptation] Hello listeners! ({text})"
         else:
-            prefix = "ഹലോ കൂട്ടുകാരെ — " if target_lang == "ml" else "On air now — "
+            if target_lang == "ml":
+                prefix = "ഹലോ കൂട്ടുകാരെ — "
+            elif target_lang == "ta":
+                prefix = "ஹலோ நண்பர்களே — "
+            else:
+                prefix = "On air now — "
             out = f"{prefix}{text}"
 
         return LLMGenerationResult(
