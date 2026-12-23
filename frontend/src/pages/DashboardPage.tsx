@@ -2,13 +2,10 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Activity,
   BarChart3,
   Clock,
   Eraser,
   FileText,
-  Gauge,
-  HardDrive,
   Headphones,
   Mic,
   Plus,
@@ -45,7 +42,6 @@ import { useAuth } from "@/contexts/AuthContext";
 import {
   apiFetch,
   ApiError,
-  HealthResponse,
   LANGUAGE_OPTIONS,
   ScriptSummaryOut,
   StationAnalyticsOut,
@@ -91,11 +87,6 @@ export function DashboardPage() {
 
   const [scratchLang, setScratchLang] = useState<SupportedLanguage>("ml");
   const [scratchText, setScratchText] = useState(SAMPLE_SCRIPTS.ml);
-
-  const healthQuery = useQuery({
-    queryKey: ["health"],
-    queryFn: () => apiFetch<HealthResponse>("/health"),
-  });
 
   const activeStationDetailQuery = useQuery({
     queryKey: ["station", stationId],
@@ -286,7 +277,7 @@ export function DashboardPage() {
         label: v.voice_name,
         sublabel: v.voice_code,
         value: v.audio_assets_count + v.jobs_failed,
-        valueLabel: `${v.audio_assets_count} takes · ${formatDuration(Math.round(v.total_duration_seconds))}`,
+        valueLabel: `${v.audio_assets_count} audio · ${formatDuration(Math.round(v.total_duration_seconds))}`,
         badge: <Badge variant="brand">{v.language.toUpperCase()}</Badge>,
         colorClass: v.jobs_failed > 0 && v.audio_assets_count === 0 ? "bg-rose-500" : "bg-orange-500",
       }));
@@ -296,7 +287,7 @@ export function DashboardPage() {
         key: c.content_type,
         label: getContentTypeLabel(c.content_type),
         value: c.scripts_count,
-        valueLabel: `${c.scripts_count} scripts (${c.approved_count} approved)`,
+        valueLabel: `${c.scripts_count} scripts (${c.approved_count} ready)`,
         colorClass: "bg-sky-400",
       }));
     }
@@ -304,7 +295,7 @@ export function DashboardPage() {
       key: u.user_id ?? `contrib-${idx}`,
       label: u.user_name,
       value: u.scripts_created + u.audio_generated + u.ai_requests,
-      valueLabel: `${u.scripts_created}s · ${u.audio_generated}a · ${u.ai_requests}ai`,
+      valueLabel: `${u.scripts_created} scripts · ${u.audio_generated} audio · ${u.ai_requests} AI`,
       colorClass: "bg-emerald-400",
     }));
   }, [analytics, rankMode]);
@@ -319,11 +310,6 @@ export function DashboardPage() {
       ? Math.round(analytics.total_audio_duration_seconds / analytics.total_audio_assets)
       : 0;
 
-  const formatSummary =
-    analytics && analytics.by_format.length > 0
-      ? analytics.by_format.map((f) => `${f.file_format.toUpperCase()} (${f.assets_count})`).join(" · ")
-      : "No takes in window";
-
   return (
     <div className="mx-auto max-w-6xl space-y-5">
       {/* Page Title Bar */}
@@ -334,8 +320,8 @@ export function DashboardPage() {
           </h1>
           <p className="text-xs text-zinc-400">
             {activeStation
-              ? `${activeStation.station_name} · Voice ID performance, pipeline funnel, production telemetry & governance.`
-              : "Broadcast availability, Malayalam & English script timing, and station governance."}
+              ? `${activeStation.station_name} · Live station activity, script status, and voice usage.`
+              : "Check station activity, script read time, and approval rules."}
           </p>
         </div>
 
@@ -354,78 +340,35 @@ export function DashboardPage() {
         </div>
       </div>
 
-      {/* Analyst KPI Strip (6 Metrics) */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+      {/* KPI Summary Strip */}
+      <div className="grid gap-3 sm:grid-cols-3">
         <MetricStatCard
           label="Total Scripts"
           value={analytics?.total_scripts ?? 0}
           loading={Boolean(stationId) && analyticsQuery.isLoading}
           icon={<FileText className="h-4 w-4" />}
-          badge={analytics ? <Badge variant="approved">{approvalRate}%</Badge> : undefined}
-          subtext={`${analytics?.ai_assisted_scripts ?? 0} AI · ${analytics?.manual_scripts ?? 0} manual`}
+          badge={analytics ? <Badge variant="approved">{approvalRate}% ready</Badge> : undefined}
+          subtext={`${analytics?.ai_assisted_scripts ?? 0} AI-written · ${analytics?.manual_scripts ?? 0} manual`}
         />
 
         <MetricStatCard
-          label="Audio Takes"
+          label="Saved Audio"
           value={analytics?.total_audio_assets ?? 0}
           loading={Boolean(stationId) && analyticsQuery.isLoading}
           icon={<Headphones className="h-4 w-4" />}
-          subtext={`${formatDuration(Math.round(analytics?.total_audio_duration_seconds ?? 0))} · avg ${formatDuration(avgTakeSec)}`}
+          subtext={`${formatDuration(Math.round(analytics?.total_audio_duration_seconds ?? 0))} total · avg ${formatDuration(avgTakeSec)}`}
         />
 
         <MetricStatCard
-          label={`Ops (${analytics ? `${analytics.window_days}d` : "—"})`}
-          value={(analytics?.ai_requests_in_window ?? 0) + (analytics?.tts_jobs_succeeded_in_window ?? 0)}
-          loading={Boolean(stationId) && analyticsQuery.isLoading}
-          icon={<Activity className="h-4 w-4" />}
-          subtext={`${analytics?.ai_requests_in_window ?? 0} AI · ${analytics?.tts_jobs_succeeded_in_window ?? 0} TTS`}
-        />
-
-        <MetricStatCard
-          label="TTS Reliability"
-          value={analytics ? `${analytics.tts_success_rate}%` : "—"}
-          loading={Boolean(stationId) && analyticsQuery.isLoading}
-          icon={<Gauge className="h-4 w-4" />}
-          badge={
-            analytics && analytics.tts_jobs_failed_in_window > 0 ? (
-              <Badge variant="failed">{analytics.tts_jobs_failed_in_window} err</Badge>
-            ) : undefined
-          }
-          subtext={
-            analytics?.avg_tts_latency_seconds != null
-              ? `Avg synth: ${analytics.avg_tts_latency_seconds}s`
-              : "No timed jobs yet"
-          }
-        />
-
-        <MetricStatCard
-          label="Active Voices"
+          label="Voices Used"
           value={analytics?.by_voice.length ?? 0}
           loading={Boolean(stationId) && analyticsQuery.isLoading}
           icon={<Mic className="h-4 w-4" />}
           subtext={
             analytics?.by_voice[0]
-              ? `Top: ${analytics.by_voice[0].voice_code.slice(0, 16)}`
-              : "No voice jobs in window"
+              ? `Most used: ${analytics.by_voice[0].voice_name.split("—")[0].trim()}`
+              : "No audio created in this range"
           }
-        />
-
-        <MetricStatCard
-          label="Media & Health"
-          value={formatBytes(analytics?.total_storage_bytes ?? 0)}
-          loading={healthQuery.isLoading || (Boolean(stationId) && analyticsQuery.isLoading)}
-          icon={<HardDrive className="h-4 w-4" />}
-          badge={
-            healthQuery.data ? (
-              <span
-                title={healthQuery.data.status === "ok" ? "All Services OK" : "Degraded"}
-                className={`h-2 w-2 rounded-full ${
-                  healthQuery.data.status === "ok" ? "bg-emerald-400" : "bg-rose-400"
-                }`}
-              />
-            ) : undefined
-          }
-          subtext={formatSummary}
         />
       </div>
 
@@ -435,11 +378,11 @@ export function DashboardPage() {
           <Card className="lg:col-span-7">
             <CardHeader className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <CardTitle>Production Telemetry Trend</CardTitle>
+                <CardTitle>Daily Activity</CardTitle>
                 <CardDescription>
                   {trendMode === "volume"
-                    ? "Daily AI draft volume vs synthesized audio takes (UTC)."
-                    : "Daily synthesized audio seconds vs completed TTS jobs (UTC)."}
+                    ? "AI script drafts vs voice recordings created each day."
+                    : "Total audio time vs recordings completed each day."}
                 </CardDescription>
               </div>
               <div className="flex items-center gap-2">
@@ -453,7 +396,7 @@ export function DashboardPage() {
                         : "text-zinc-400 hover:text-zinc-200"
                     }`}
                   >
-                    Volume
+                    Count
                   </button>
                   <button
                     type="button"
@@ -464,7 +407,7 @@ export function DashboardPage() {
                         : "text-zinc-400 hover:text-zinc-200"
                     }`}
                   >
-                    Duration
+                    Audio Time
                   </button>
                 </div>
                 <Badge variant="neutral">
@@ -475,8 +418,8 @@ export function DashboardPage() {
             <CardContent>
               <MiniTrendChart
                 data={trendPoints}
-                primaryLabel={trendMode === "volume" ? "AI Requests" : "Audio Secs"}
-                secondaryLabel="Audio Jobs"
+                primaryLabel={trendMode === "volume" ? "AI Drafts" : "Audio Seconds"}
+                secondaryLabel="Audio Files"
                 loading={analyticsQuery.isLoading}
               />
             </CardContent>
@@ -487,24 +430,24 @@ export function DashboardPage() {
               <div>
                 <CardTitle>
                   {breakdownMode === "pipeline"
-                    ? "Script Pipeline"
+                    ? "Script Status"
                     : breakdownMode === "language"
-                      ? "Language Mix"
-                      : "Delivery Style"}
+                      ? "Languages"
+                      : "Voice Styles"}
                 </CardTitle>
                 <CardDescription>
                   {breakdownMode === "pipeline"
-                    ? "Active scripts by editorial status"
+                    ? "Where your station scripts are right now"
                     : breakdownMode === "language"
-                      ? "Malayalam & English script share"
-                      : "RJ Expressive vs Standard takes in window"}
+                      ? "Malayalam, Tamil & English scripts"
+                      : "Friendly RJ vs News/Announcement recordings"}
                 </CardDescription>
               </div>
               <div className="flex rounded-lg border border-white/[0.08] bg-[#16181D] p-0.5 text-[11px]">
                 {(
                   [
-                    { key: "pipeline", label: "Pipeline" },
-                    { key: "language", label: "Lang" },
+                    { key: "pipeline", label: "Status" },
+                    { key: "language", label: "Language" },
                     { key: "delivery", label: "Style" },
                   ] as const
                 ).map((item) => (
@@ -547,12 +490,12 @@ export function DashboardPage() {
               {analytics && (
                 <div className="space-y-2.5 border-t border-white/[0.06] pt-3">
                   <MeterBar
-                    label="Monthly AI Quota"
+                    label="Monthly AI Drafts"
                     used={analytics.quota.ai_requests_used_month}
                     limit={analytics.quota.monthly_ai_requests_limit}
                   />
                   <MeterBar
-                    label="Monthly Audio Quota"
+                    label="Monthly Voice Time"
                     used={analytics.quota.tts_seconds_used_month}
                     limit={analytics.quota.monthly_tts_seconds_limit}
                     usedLabel={formatDuration(analytics.quota.tts_seconds_used_month)}
@@ -565,13 +508,13 @@ export function DashboardPage() {
         </div>
       )}
 
-      {/* Voice ID Performance Table (Full Width — No Horizontal Scroll) */}
+      {/* Voice Usage Breakdown Table (Full Width — No Horizontal Scroll) */}
       {stationId && (
         <Card>
           <CardHeader>
-            <CardTitle>Voice ID Performance Breakdown</CardTitle>
+            <CardTitle>Voice Usage Breakdown</CardTitle>
             <CardDescription>
-              Synthesis count, reliability, turnaround latency, runtime, and storage per Voice ID.
+              Recordings created, total audio length, file size, and generation speed per voice.
             </CardDescription>
           </CardHeader>
           <CardContent className="p-0">
@@ -583,12 +526,12 @@ export function DashboardPage() {
               pageSizeOptions={[5, 10, 20]}
               itemLabel="voices"
               rowKey={(v) => v.voice_preset_id ?? `${v.provider_key}-${v.voice_code}`}
-              emptyTitle="No voice synthesis activity in this range"
-              emptyDescription="Generate audio in Voice Studio or widen the calendar date range."
+              emptyTitle="No voice recordings created in this date range"
+              emptyDescription="Create audio in Voice Studio or choose a wider date range above."
               columns={[
                 {
                   key: "voice",
-                  header: "Voice & ID",
+                  header: "Voice",
                   sortable: true,
                   sortValue: (v) => v.voice_name,
                   render: (v) => (
@@ -598,29 +541,29 @@ export function DashboardPage() {
                         <Badge variant="brand">{v.language.toUpperCase()}</Badge>
                       </div>
                       <p className="truncate font-mono text-[11px] text-zinc-500">
-                        {v.provider_key} · {v.voice_code}
+                        {v.voice_code}
                       </p>
                     </div>
                   ),
                 },
                 {
                   key: "jobs",
-                  header: "Jobs",
+                  header: "Completed",
                   sortable: true,
                   sortValue: (v) => v.jobs_succeeded + v.jobs_failed,
                   className: "whitespace-nowrap",
                   render: (v) => (
                     <div className="inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-xs tabular-nums">
-                      <span className="text-emerald-300">{v.jobs_succeeded} ok</span>
+                      <span className="text-emerald-300">{v.jobs_succeeded} done</span>
                       {v.jobs_failed > 0 && (
-                        <Badge variant="failed">{v.jobs_failed} err</Badge>
+                        <Badge variant="failed">{v.jobs_failed} failed</Badge>
                       )}
                     </div>
                   ),
                 },
                 {
                   key: "takes",
-                  header: "Takes",
+                  header: "Audio Files",
                   sortable: true,
                   sortValue: (v) => v.audio_assets_count,
                   className: "whitespace-nowrap",
@@ -632,7 +575,7 @@ export function DashboardPage() {
                 },
                 {
                   key: "duration",
-                  header: "Runtime",
+                  header: "Total Length",
                   sortable: true,
                   sortValue: (v) => v.total_duration_seconds,
                   className: "whitespace-nowrap",
@@ -644,7 +587,7 @@ export function DashboardPage() {
                 },
                 {
                   key: "size",
-                  header: "Storage",
+                  header: "File Size",
                   sortable: true,
                   sortValue: (v) => v.total_storage_bytes,
                   className: "whitespace-nowrap",
@@ -656,7 +599,7 @@ export function DashboardPage() {
                 },
                 {
                   key: "latency",
-                  header: "Avg Latency",
+                  header: "Avg Time",
                   align: "right",
                   sortable: true,
                   sortValue: (v) => v.avg_generation_seconds ?? 0,
@@ -673,7 +616,7 @@ export function DashboardPage() {
         </Card>
       )}
 
-      {/* Ranked Insights + Station Policy */}
+      {/* Ranked Insights + Station Rules */}
       <div className="grid gap-5 lg:grid-cols-12">
         {stationId && (
           <Card className="lg:col-span-6">
@@ -681,24 +624,24 @@ export function DashboardPage() {
               <div>
                 <CardTitle>
                   {rankMode === "voice"
-                    ? "Top Voice IDs"
+                    ? "Most Used Voices"
                     : rankMode === "content"
-                      ? "Segments by Format"
-                      : "Team Productivity"}
+                      ? "Scripts by Show Type"
+                      : "Team Activity"}
                 </CardTitle>
                 <CardDescription>
                   {rankMode === "voice"
-                    ? "Ranked by generated takes & runtime"
+                    ? "Ranked by audio files & total length"
                     : rankMode === "content"
-                      ? "Scripts & approval rate per show category"
-                      : "Scripts, audio & AI ops per creator"}
+                      ? "Scripts & approvals per category"
+                      : "Scripts, audio & AI drafts per person"}
                 </CardDescription>
               </div>
               <div className="flex rounded-lg border border-white/[0.08] bg-[#16181D] p-0.5 text-[11px]">
                 {(
                   [
                     { key: "voice", label: "Voices" },
-                    { key: "content", label: "Segments" },
+                    { key: "content", label: "Show Types" },
                     { key: "team", label: "Team" },
                   ] as const
                 ).map((item) => (
@@ -731,8 +674,8 @@ export function DashboardPage() {
           <CardHeader className="flex items-center gap-2.5">
             <ShieldCheck className="h-4 w-4 text-orange-400" />
             <div>
-              <CardTitle>Station Policy</CardTitle>
-              <CardDescription>Editorial & audio rules</CardDescription>
+              <CardTitle>Station Rules</CardTitle>
+              <CardDescription>Approval & language settings</CardDescription>
             </div>
           </CardHeader>
           <CardContent className="p-0">
@@ -751,10 +694,10 @@ export function DashboardPage() {
                   </dd>
                 </div>
                 <div className="flex items-center justify-between px-5 py-3">
-                  <dt className="text-zinc-400">Pre-Audio Approval</dt>
+                  <dt className="text-zinc-400">Approval Before Audio</dt>
                   <dd className="flex items-center gap-2">
                     <Badge variant={activeStationDetailQuery.data.require_approval_before_audio ? "approved" : "neutral"}>
-                      {activeStationDetailQuery.data.require_approval_before_audio ? "Mandatory" : "Optional"}
+                      {activeStationDetailQuery.data.require_approval_before_audio ? "Required" : "Not Required"}
                     </Badge>
                     {isStationAdmin && (
                       <Button
@@ -768,16 +711,16 @@ export function DashboardPage() {
                           })
                         }
                       >
-                        Toggle
+                        Switch
                       </Button>
                     )}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between px-5 py-3">
-                  <dt className="text-zinc-400">Self-Approval (Non-Admins)</dt>
+                  <dt className="text-zinc-400">RJs Approve Own Scripts</dt>
                   <dd className="flex items-center gap-2">
                     <span className="font-medium text-zinc-200">
-                      {activeStationDetailQuery.data.allow_self_approval ? "Allowed" : "Restricted"}
+                      {activeStationDetailQuery.data.allow_self_approval ? "Allowed" : "Admins Only"}
                     </span>
                     {isStationAdmin && (
                       <Button
@@ -790,30 +733,30 @@ export function DashboardPage() {
                           })
                         }
                       >
-                        Toggle
+                        Switch
                       </Button>
                     )}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between px-5 py-3">
-                  <dt className="text-zinc-400">Station Slug</dt>
+                  <dt className="text-zinc-400">Station Code</dt>
                   <dd className="font-mono text-zinc-300">{activeStationDetailQuery.data.slug}</dd>
                 </div>
               </dl>
             ) : (
-              <p className="p-5 text-xs text-zinc-400">Select a station to view its policy.</p>
+              <p className="p-5 text-xs text-zinc-400">Select a station to view its rules.</p>
             )}
           </CardContent>
         </Card>
       </div>
 
-      {/* Script Timing & Pace Check */}
+      {/* Read-Time Checker */}
       <Card>
         <CardHeader className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <CardTitle>Script Timing & Pace Check</CardTitle>
+            <CardTitle>Read-Time Checker</CardTitle>
             <CardDescription>
-              Calibrated on-air read duration for Malayalam, Tamil, and English radio segments.
+              Paste or type any script to check how long it takes to read on air.
             </CardDescription>
           </div>
           <div className="flex items-center gap-2.5 text-xs">

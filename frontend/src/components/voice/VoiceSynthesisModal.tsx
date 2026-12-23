@@ -144,6 +144,7 @@ export function VoiceSynthesisModal({
         queryClient.invalidateQueries({ queryKey: ["scripts", stationId] }),
         queryClient.invalidateQueries({ queryKey: ["script", stationId, selectedScriptId] }),
         queryClient.invalidateQueries({ queryKey: ["script-audio", stationId, selectedScriptId] }),
+        queryClient.invalidateQueries({ queryKey: ["notifications", stationId] }),
       ]);
       if (job.status === "succeeded") {
         onCompleted?.(job);
@@ -264,15 +265,15 @@ export function VoiceSynthesisModal({
       size={activeJobId ? "md" : "lg"}
       title={
         activeJobId
-          ? activeJobQuery.data?.audio_asset?.title || "Audio Synthesis Preview"
-          : "Synthesize Script Audio"
+          ? activeJobQuery.data?.audio_asset?.title || "Audio Preview"
+          : "Create Voice Audio"
       }
       description={
         activeJobId
           ? activeJobQuery.data
             ? `${activeJobQuery.data.voice_name} · ${activeJobQuery.data.output_format.toUpperCase()}`
-            : "Generating audio take..."
-          : "Pick a compatible voice and settings. Controls adapt to available voice features."
+            : "Creating your audio..."
+          : "Choose a voice and adjust speed or tone for your script."
       }
       footer={
         activeJobId ? (
@@ -282,7 +283,7 @@ export function VoiceSynthesisModal({
               variant="ghost"
               onClick={() => setActiveJobId(null)}
             >
-              Generate Another Take
+              Create Another Version
             </Button>
             <div className="flex items-center gap-2">
               <Link to="/audio" onClick={onClose}>
@@ -299,7 +300,7 @@ export function VoiceSynthesisModal({
           <div className="flex w-full items-center justify-between gap-3">
             <span className="text-xs text-zinc-500">
               {script
-                ? `Rev v${script.current_revision_number} · Est. ${formatDuration(script.estimated_duration_seconds)}`
+                ? `Version v${script.current_revision_number} · Read time ${formatDuration(script.estimated_duration_seconds)}`
                 : ""}
             </span>
             <div className="flex items-center gap-2">
@@ -313,7 +314,7 @@ export function VoiceSynthesisModal({
                   leftIcon={<Check className="h-3.5 w-3.5" />}
                   onClick={() => generateMutation.mutate(true)}
                 >
-                  Approve & Generate Audio
+                  Approve & Create Audio
                 </Button>
               ) : (
                 <Button
@@ -327,7 +328,7 @@ export function VoiceSynthesisModal({
                   leftIcon={<Mic className="h-3.5 w-3.5" />}
                   onClick={() => generateMutation.mutate(false)}
                 >
-                  Queue Audio Generation
+                  Generate Audio
                 </Button>
               )}
             </div>
@@ -340,12 +341,12 @@ export function VoiceSynthesisModal({
         activeJobQuery.data.status === "queued" ||
         activeJobQuery.data.status === "processing" ? (
           <div className="py-6">
-            <InlineLoader label="Synthesizing audio in background worker..." />
+            <InlineLoader label="Creating your voice recording..." />
           </div>
         ) : activeJobQuery.data.status === "failed" ? (
           <Alert
             variant="error"
-            title="Generation Failed"
+            title="Could Not Create Audio"
             action={
               <Button
                 size="sm"
@@ -354,17 +355,18 @@ export function VoiceSynthesisModal({
                 loading={retryMutation.isPending}
                 onClick={() => retryMutation.mutate(activeJobQuery.data!.id)}
               >
-                Retry
+                Try Again
               </Button>
             }
           >
-            {activeJobQuery.data.error_message || "TTS synthesis failed."}
+            {activeJobQuery.data.error_message || "Voice generation failed. Please try again."}
           </Alert>
         ) : activeJobQuery.data.audio_asset ? (
           <AudioPreviewCard
+            autoPlay
             title={activeJobQuery.data.audio_asset.title}
             language={activeJobQuery.data.audio_asset.language}
-            revisionLabel={`Rev v${activeJobQuery.data.audio_asset.revision_number}`}
+            revisionLabel={`Version v${activeJobQuery.data.audio_asset.revision_number}`}
             durationSeconds={activeJobQuery.data.audio_asset.duration_seconds}
             voiceName={activeJobQuery.data.audio_asset.voice_name}
             streamUrl={`/api/v1/stations/${stationId}/audio/${activeJobQuery.data.audio_asset.id}/stream`}
@@ -377,7 +379,7 @@ export function VoiceSynthesisModal({
         <div className="space-y-3.5">
           {allowScriptSwitch ? (
             <Dropdown
-              label="Target Script"
+              label="Choose Script"
               searchable
               placeholder="Choose a script..."
               searchPlaceholder="Search script title..."
@@ -386,7 +388,7 @@ export function VoiceSynthesisModal({
               options={(scriptsQuery.data ?? []).map((s) => ({
                 value: s.id,
                 label: s.title,
-                description: `Rev v${s.current_revision_number} · ${getScriptStatusMeta(s.status).label}`,
+                description: `Version v${s.current_revision_number} · ${getScriptStatusMeta(s.status).label}`,
                 badge: s.language.toUpperCase(),
               }))}
             />
@@ -406,7 +408,7 @@ export function VoiceSynthesisModal({
           {needsApproval && !isReviewer && script && (
             <Alert
               variant="warning"
-              title="Approval Required First"
+              title="Approval Needed First"
               action={
                 <div className="flex items-center gap-1.5">
                   {["draft", "changes_requested", "rejected"].includes(script.status) && (
@@ -427,20 +429,20 @@ export function VoiceSynthesisModal({
                 </div>
               }
             >
-              This station requires script approval before generating audio.
+              This station requires a reviewer to approve the script before creating audio.
             </Alert>
           )}
 
           {canApproveAndQueue && (
-            <Alert variant="info" title="Express Reviewer Shortcut">
+            <Alert variant="info" title="Quick Approval Enabled">
               This script is currently <strong>{getScriptStatusMeta(script!.status).label}</strong>.
-              Clicking <strong>Approve & Generate Audio</strong> approves Rev v
-              {script!.current_revision_number} and starts synthesis immediately.
+              Clicking <strong>Approve & Create Audio</strong> approves Version v
+              {script!.current_revision_number} and starts creating audio right away.
             </Alert>
           )}
 
           <Dropdown
-            label="Compatible Voice Preset"
+            label="Voice"
             searchable
             placeholder="Select a voice..."
             value={selectedVoiceId}
@@ -454,28 +456,36 @@ export function VoiceSynthesisModal({
           />
 
           {selectedVoice && !selectedVoice.is_configured && (
-            <Alert variant="info" title="Voice Configuration Required">
-              This voice needs an active server API key configured in Platform Configurations.
+            <Alert variant="info" title="Voice Not Active Yet">
+              Ask your administrator to enable this voice in Platform Configurations.
             </Alert>
           )}
 
           <div className="grid gap-3 sm:grid-cols-2">
             <Dropdown
-              label="Delivery Mode"
+              label="Speaking Style"
               value={deliveryMode}
               onChange={(v) => setDeliveryMode(v as DeliveryMode)}
               options={[
-                { value: "rj_expressive", label: "RJ Expressive" },
-                { value: "standard_announcement", label: "Standard Announcement" },
+                {
+                  value: "rj_expressive",
+                  label: "Friendly RJ Style",
+                  description: "Upbeat pace (+8%), lifted pitch, warm FM presence",
+                },
+                {
+                  value: "standard_announcement",
+                  label: "News / Announcement",
+                  description: "Measured pace (-6%), grounded tone, crisp newsroom clarity",
+                },
               ]}
             />
             <Dropdown
-              label="Audio Format"
+              label="File Format"
               value={outputFormat}
               onChange={(v) => setOutputFormat(v as "mp3" | "wav")}
               options={[
-                { value: "mp3", label: "MP3 (Broadcast Ready)" },
-                { value: "wav", label: "WAV (Uncompressed)" },
+                { value: "mp3", label: "MP3 (Standard Audio)" },
+                { value: "wav", label: "WAV (High Quality)" },
               ]}
             />
           </div>
@@ -531,7 +541,7 @@ export function VoiceSynthesisModal({
           )}
 
           <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/[0.08] bg-[#16181D] px-3.5 py-2.5 text-xs text-zinc-200">
-            <span>Broadcast Audio Polish (-16 LUFS loudness normalization & smooth fades)</span>
+            <span>Broadcast Volume Balance & Smooth Fade-In / Fade-Out</span>
             <input
               type="checkbox"
               checked={broadcastNormalize}

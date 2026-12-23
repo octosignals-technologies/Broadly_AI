@@ -188,7 +188,7 @@ export function StudioToolsPage() {
         <div>
           <h1 className="text-lg font-semibold tracking-tight text-zinc-100">Studio Kit</h1>
           <p className="text-xs text-zinc-400">
-            Configure station pronunciation overrides for Malayalam/Tamil/Manglish TTS and reusable script templates.
+            Set how local names and brands are spoken aloud, and save reusable script templates.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -233,7 +233,7 @@ export function StudioToolsPage() {
           leftIcon={<BookOpen className="h-3.5 w-3.5" />}
           onClick={() => setTab("pronunciations")}
         >
-          Pronunciation Dictionary
+          Pronunciation Guide
         </Button>
         <Button
           size="sm"
@@ -248,9 +248,9 @@ export function StudioToolsPage() {
       {tab === "pronunciations" && (
         <Card>
           <CardHeader>
-            <CardTitle>Station Pronunciation Overrides</CardTitle>
+            <CardTitle>Word Pronunciation Rules</CardTitle>
             <CardDescription>
-              Applied automatically before TTS synthesis while preserving original approved script revisions.
+              Automatically improves how tricky places or brand names sound when creating audio, without changing your written script.
             </CardDescription>
           </CardHeader>
           <CardContent className="p-0">
@@ -269,12 +269,12 @@ export function StudioToolsPage() {
               columns={[
                 {
                   key: "source",
-                  header: "Written Term",
+                  header: "Word in Script",
                   render: (r) => <span className="font-medium text-zinc-100">{r.source_term}</span>,
                 },
                 {
                   key: "spoken",
-                  header: "Spoken As",
+                  header: "Read Aloud As",
                   render: (r) => (
                     <span className="malayalam-text text-orange-300">{r.spoken_replacement}</span>
                   ),

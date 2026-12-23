@@ -1,3 +1,5 @@
+export { ActionMenu } from "./ActionMenu";
+export type { ActionMenuItem, ActionMenuProps } from "./ActionMenu";
 export { Alert } from "./Alert";
 export type { AlertProps, AlertVariant } from "./Alert";
 export { AudioPreviewCard } from "./AudioPreviewCard";

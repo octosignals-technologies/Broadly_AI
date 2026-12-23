@@ -16,6 +16,7 @@ from app.models import (
     BackgroundJob,
     GenerationJob,
     GenerationJobStatus,
+    Notification,
     PronunciationEntry,
     Script,
     ScriptRevision,
@@ -31,6 +32,41 @@ from app.services.tts.audio_tools import postprocess_broadcast_audio, probe_audi
 logger = structlog.get_logger(__name__)
 
 TaskHandler = Callable[[dict], Awaitable[dict]]
+
+
+def _build_tts_notification(
+    gen_job: GenerationJob,
+    script: Script,
+    voice: VoicePreset,
+    *,
+    succeeded: bool,
+    revision_number: int = 1,
+    error_detail: str = "",
+) -> Notification | None:
+    """Create a station-scoped workflow notification for completed or failed TTS jobs."""
+    if not gen_job.requested_by_id:
+        return None
+    if succeeded:
+        return Notification(
+            station_id=gen_job.station_id,
+            user_id=gen_job.requested_by_id,
+            title="Audio ready",
+            message=(
+                f"Voice audio for '{script.title}' (v{revision_number}) "
+                f"is ready ({voice.display_name})."
+            )[:400],
+            link_path=f"/scripts/{script.id}",
+        )
+    return Notification(
+        station_id=gen_job.station_id,
+        user_id=gen_job.requested_by_id,
+        title="Audio generation failed",
+        message=(
+            f"Could not generate audio for '{script.title}' "
+            f"({voice.display_name}): {error_detail}"
+        )[:400],
+        link_path="/voice-studio",
+    )
 
 
 async def handle_ping(payload: dict) -> dict:
@@ -102,6 +138,7 @@ async def handle_tts_generate(payload: dict) -> dict:
                 tts_res.file_format,
                 loudness_normalize=broadcast_normalize,
                 fade_ms=fade_ms,
+                delivery_mode=gen_job.delivery_mode.value,
             )
 
             asset_id = uuid4()
@@ -174,6 +211,15 @@ async def handle_tts_generate(payload: dict) -> dict:
                     },
                 )
             )
+            notif = _build_tts_notification(
+                gen_job,
+                script,
+                voice,
+                succeeded=True,
+                revision_number=revision.revision_number,
+            )
+            if notif:
+                db.add(notif)
             await db.commit()
             return {"status": "succeeded", "audio_asset_id": str(asset.id)}
 
@@ -195,6 +241,15 @@ async def handle_tts_generate(payload: dict) -> dict:
                     metadata_json={"generation_job_id": str(gen_job.id)},
                 )
             )
+            notif = _build_tts_notification(
+                gen_job,
+                script,
+                voice,
+                succeeded=False,
+                error_detail=str(exc),
+            )
+            if notif:
+                db.add(notif)
             await db.commit()
             return {"status": "failed", "error": str(exc)[:300]}
 

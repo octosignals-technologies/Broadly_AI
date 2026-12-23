@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Headphones, Mic, Play, Plus, RefreshCw } from "lucide-react";
+import { Download, Headphones, Mic, Play, Plus, RefreshCw } from "lucide-react";
 import {
   Alert,
   AudioPreviewCard,
@@ -57,9 +57,14 @@ export function VoiceStudioPage() {
   useEffect(() => {
     const st = activeJobQuery.data?.status;
     if (st === "succeeded" || st === "failed") {
-      void queryClient.invalidateQueries({ queryKey: ["voice-jobs", stationId] });
-      void queryClient.invalidateQueries({ queryKey: ["audio-assets", stationId] });
-      void queryClient.invalidateQueries({ queryKey: ["scripts", stationId] });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["voice-jobs", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["audio-assets", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["scripts", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard-analytics", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["station-analytics", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["notifications", stationId] }),
+      ]);
     }
   }, [activeJobQuery.data?.status, queryClient, stationId]);
 
@@ -79,9 +84,9 @@ export function VoiceStudioPage() {
     <div className="mx-auto max-w-6xl space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold tracking-tight text-zinc-100">AI Voice Studio</h1>
+          <h1 className="text-lg font-semibold tracking-tight text-zinc-100">Voice Studio</h1>
           <p className="text-xs text-zinc-400">
-            Synthesize Malayalam, Tamil & English script revisions into broadcast-ready audio takes.
+            Turn approved Malayalam, Tamil & English scripts into ready-to-air voice recordings.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -95,17 +100,17 @@ export function VoiceStudioPage() {
             leftIcon={<Plus className="h-3.5 w-3.5" />}
             onClick={() => setSynthModalOpen(true)}
           >
-            Synthesize Audio
+            Create Audio
           </Button>
         </div>
       </div>
 
-      {/* Synthesis Queue & History */}
+      {/* Recent Audio Requests */}
       <Card>
         <CardHeader>
-          <CardTitle>Synthesis Queue & History</CardTitle>
+          <CardTitle>Recent Audio Requests</CardTitle>
           <CardDescription>
-            Click any completed take or its play button to preview and download audio.
+            Click any finished item or play button to listen and download.
           </CardDescription>
         </CardHeader>
         <CardContent className="p-0">
@@ -115,15 +120,15 @@ export function VoiceStudioPage() {
             loading={jobsQuery.isLoading}
             rowKey={(j) => j.id}
             onRowClick={(j) => setActiveJobId(j.id)}
-            emptyTitle="No generation jobs yet"
-            emptyDescription="Synthesize an approved Malayalam, Tamil, or English script revision to generate broadcast audio."
+            emptyTitle="No audio recordings yet"
+            emptyDescription="Pick an approved script to create your first voice recording."
             emptyAction={
               <Button
                 size="sm"
                 leftIcon={<Mic className="h-3.5 w-3.5" />}
                 onClick={() => setSynthModalOpen(true)}
               >
-                Synthesize Audio
+                Create Audio
               </Button>
             }
             columns={[
@@ -135,7 +140,7 @@ export function VoiceStudioPage() {
                     <p className="font-medium text-zinc-100">{j.voice_name}</p>
                     <p className="font-mono text-[11px] text-zinc-500">
                       {j.output_format.toUpperCase()} ·{" "}
-                      {j.delivery_mode === "rj_expressive" ? "RJ Expressive" : "Standard"}
+                      {j.delivery_mode === "rj_expressive" ? "Friendly RJ Style" : "News / Announcement"}
                     </p>
                   </div>
                 ),
@@ -184,14 +189,26 @@ export function VoiceStudioPage() {
                       />
                     )}
                     {j.audio_asset && (
-                      <Button
-                        size="icon"
-                        variant="secondary"
-                        title="Play preview"
-                        aria-label="Play preview"
-                        leftIcon={<Play className="h-3.5 w-3.5" />}
-                        onClick={() => setActiveJobId(j.id)}
-                      />
+                      <>
+                        <Button
+                          size="icon"
+                          variant="secondary"
+                          title="Play preview"
+                          aria-label="Play preview"
+                          leftIcon={<Play className="h-3.5 w-3.5" />}
+                          onClick={() => setActiveJobId(j.id)}
+                        />
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          title="Download audio"
+                          aria-label="Download audio"
+                          leftIcon={<Download className="h-3.5 w-3.5" />}
+                          onClick={() => {
+                            window.location.href = `/api/v1/stations/${stationId}/audio/${j.audio_asset!.id}/download`;
+                          }}
+                        />
+                      </>
                     )}
                   </div>
                 ),
@@ -218,11 +235,11 @@ export function VoiceStudioPage() {
         open={Boolean(activeJobId)}
         onClose={() => setActiveJobId(null)}
         size="md"
-        title={activeJobQuery.data?.audio_asset?.title || "Audio Synthesis Preview"}
+        title={activeJobQuery.data?.audio_asset?.title || "Audio Preview"}
         description={
           activeJobQuery.data
             ? `${activeJobQuery.data.voice_name} · ${activeJobQuery.data.output_format.toUpperCase()}`
-            : "Loading audio take..."
+            : "Loading audio..."
         }
         footer={
           <Button variant="ghost" onClick={() => setActiveJobId(null)}>
@@ -234,12 +251,12 @@ export function VoiceStudioPage() {
         activeJobQuery.data.status === "queued" ||
         activeJobQuery.data.status === "processing" ? (
           <div className="py-6">
-            <InlineLoader label="Synthesizing audio in background worker..." />
+            <InlineLoader label="Creating your voice recording..." />
           </div>
         ) : activeJobQuery.data.status === "failed" ? (
           <Alert
             variant="error"
-            title="Generation Failed"
+            title="Could Not Create Audio"
             action={
               <Button
                 size="sm"
@@ -248,14 +265,15 @@ export function VoiceStudioPage() {
                 loading={retryMutation.isPending}
                 onClick={() => retryMutation.mutate(activeJobQuery.data!.id)}
               >
-                Retry
+                Try Again
               </Button>
             }
           >
-            {activeJobQuery.data.error_message || "TTS synthesis failed."}
+            {activeJobQuery.data.error_message || "Voice generation failed. Please try again."}
           </Alert>
         ) : activeJobQuery.data.audio_asset ? (
           <AudioPreviewCard
+            autoPlay
             title={activeJobQuery.data.audio_asset.title}
             language={activeJobQuery.data.audio_asset.language}
             revisionLabel={`Rev v${activeJobQuery.data.audio_asset.revision_number}`}

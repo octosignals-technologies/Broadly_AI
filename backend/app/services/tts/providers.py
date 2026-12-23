@@ -16,6 +16,13 @@ def _bcp47_lang(language: str) -> str:
     return {"ml": "ml-IN", "ta": "ta-IN"}.get(language, "en-IN")
 
 
+def _apply_delivery_style(req: TTSSynthesisInput) -> tuple[float, float]:
+    """Adjust effective (speed, pitch) per style so RJ vs Announcement sound distinct."""
+    if req.delivery_mode == "rj_expressive":
+        return min(1.5, round(req.speed + 0.08, 2)), min(6.0, round(req.pitch + 1.5, 2))
+    return max(0.75, round(req.speed - 0.06, 2)), max(-6.0, round(req.pitch - 1.0, 2))
+
+
 class LocalStudioTTSProvider:
     """Offline FFmpeg audio synthesizer for local testing without external TTS billing."""
 
@@ -44,8 +51,9 @@ class EdgeTTSProvider:
         import edge_tts
 
         text = normalize_script_text(req.text)
-        rate_pct = f"{round((req.speed - 1.0) * 100):+d}%"
-        pitch_hz = f"{round(req.pitch * 5):+d}Hz"
+        eff_speed, eff_pitch = _apply_delivery_style(req)
+        rate_pct = f"{round((eff_speed - 1.0) * 100):+d}%"
+        pitch_hz = f"{round(eff_pitch * 5):+d}Hz"
         communicate = edge_tts.Communicate(
             text=text,
             voice=req.voice_code,
@@ -82,12 +90,13 @@ class SarvamTTSProvider:
     async def synthesize(self, req: TTSSynthesisInput) -> TTSSynthesisResult:
         text = normalize_script_text(req.text)
         lang_code = _bcp47_lang(req.language)
+        eff_speed, eff_pitch = _apply_delivery_style(req)
         payload = {
             "inputs": [text[:1500]],
             "target_language_code": lang_code,
             "speaker": req.voice_code,
-            "pitch": req.pitch,
-            "pace": req.speed,
+            "pitch": eff_pitch,
+            "pace": eff_speed,
             "loudness": 1.2 if req.delivery_mode == "rj_expressive" else 1.0,
             "model": self.model,
         }
@@ -121,14 +130,15 @@ class ElevenLabsTTSProvider:
 
     async def synthesize(self, req: TTSSynthesisInput) -> TTSSynthesisResult:
         text = normalize_script_text(req.text)
-        stability = 0.35 if req.delivery_mode == "rj_expressive" else 0.65
+        eff_speed, _ = _apply_delivery_style(req)
+        stability = 0.35 if req.delivery_mode == "rj_expressive" else 0.72
         payload = {
             "text": text,
             "model_id": self.model,
             "voice_settings": {
                 "stability": stability,
                 "similarity_boost": 0.78,
-                "speed": req.speed,
+                "speed": eff_speed,
             },
         }
         async with httpx.AsyncClient(timeout=60.0) as client:
@@ -160,14 +170,15 @@ class GoogleCloudTTSProvider:
     async def synthesize(self, req: TTSSynthesisInput) -> TTSSynthesisResult:
         text = normalize_script_text(req.text)
         lang_code = _bcp47_lang(req.language)
+        eff_speed, eff_pitch = _apply_delivery_style(req)
         encoding = "LINEAR16" if req.output_format == "wav" else "MP3"
         payload = {
             "input": {"text": text},
             "voice": {"languageCode": lang_code, "name": req.voice_code},
             "audioConfig": {
                 "audioEncoding": encoding,
-                "speakingRate": req.speed,
-                "pitch": req.pitch,
+                "speakingRate": eff_speed,
+                "pitch": eff_pitch,
             },
         }
         async with httpx.AsyncClient(timeout=60.0) as client:
@@ -201,8 +212,9 @@ class AzureSpeechTTSProvider:
     async def synthesize(self, req: TTSSynthesisInput) -> TTSSynthesisResult:
         text = normalize_script_text(req.text)
         lang_code = _bcp47_lang(req.language)
-        rate_pct = f"{round((req.speed - 1.0) * 100):+d}%"
-        pitch_st = f"{req.pitch:+.1f}st"
+        eff_speed, eff_pitch = _apply_delivery_style(req)
+        rate_pct = f"{round((eff_speed - 1.0) * 100):+d}%"
+        pitch_st = f"{eff_pitch:+.1f}st"
         body_xml = escape(text)
         ssml = (
             f"<speak version='1.0' xml:lang='{lang_code}'>"
@@ -251,12 +263,13 @@ class LaresTTSProvider:
 
     async def synthesize(self, req: TTSSynthesisInput) -> TTSSynthesisResult:
         text = normalize_script_text(req.text)
+        eff_speed, _ = _apply_delivery_style(req)
         fmt = "wav" if req.output_format.lower() == "wav" else "mp3"
         payload: dict = {
             "text": text,
             "format": fmt,
             "language": req.language,
-            "speed": round(float(req.speed), 2),
+            "speed": eff_speed,
         }
         voice_id = (req.voice_code or "").strip()
         if voice_id and voice_id not in {"default", "ml-default", "ta-default"}:

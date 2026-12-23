@@ -84,6 +84,15 @@ class ScriptUpdate(BaseModel):
     change_note: str | None = Field(default=None, max_length=280)
 
 
+class ScriptLatestAudioOut(BaseModel):
+    id: UUID
+    revision_number: int
+    voice_name: str
+    file_format: str
+    file_size_bytes: int
+    duration_seconds: float
+
+
 class ScriptSummaryOut(BaseModel):
     id: UUID
     station_id: UUID
@@ -102,6 +111,7 @@ class ScriptSummaryOut(BaseModel):
     created_by_id: UUID | None
     created_at: datetime
     updated_at: datetime
+    latest_audio: ScriptLatestAudioOut | None = None
 
 
 class ScriptDetailOut(ScriptSummaryOut):

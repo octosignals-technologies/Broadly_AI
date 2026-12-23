@@ -20,6 +20,7 @@ import {
   PanelLeftOpen,
   Radio,
   Settings,
+  ShieldCheck,
   Sparkles,
   Users,
   X,
@@ -362,11 +363,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={() => setNotifOpen(true)}
                 aria-label="Open notifications"
-                className="relative rounded-lg border border-white/[0.08] bg-white/[0.04] p-1.5 text-zinc-300 transition hover:bg-white/[0.08] hover:text-white"
+                className="relative flex h-8 w-8 items-center justify-center rounded-full border border-white/[0.08] bg-[#18191E] text-zinc-300 transition hover:border-white/[0.16] hover:bg-[#1F2127] hover:text-white"
               >
                 <Bell className="h-4 w-4" />
                 {unreadCount > 0 && (
-                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-orange-600 px-1 text-[10px] font-semibold text-white">
+                  <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-orange-600 px-1 text-[10px] font-semibold text-white ring-2 ring-[#131417]">
                     {unreadCount}
                   </span>
                 )}
@@ -380,25 +381,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   onClick={() => setProfileMenuOpen((open) => !open)}
                   aria-expanded={profileMenuOpen}
                   aria-haspopup="menu"
-                  className="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-left transition hover:bg-white/[0.07]"
+                  className={cn(
+                    "group flex items-center gap-2 rounded-full border border-white/[0.08] bg-[#18191E] py-1 pl-1 pr-2.5 text-left transition",
+                    "hover:border-white/[0.16] hover:bg-[#1F2127]",
+                    profileMenuOpen && "border-orange-500/40 bg-[#1F2127] ring-2 ring-orange-500/15"
+                  )}
                 >
-                  <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-orange-500/15 text-[10px] font-semibold text-orange-300">
+                  <div className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-orange-500 to-amber-600 text-[10px] font-bold tracking-tight text-white shadow-sm ring-1 ring-orange-300/25">
                     {initials}
+                    <span className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[#18191E]" />
                   </div>
                   <div className="hidden min-w-0 sm:block">
-                    <p className="max-w-32 truncate text-xs font-medium leading-tight text-zinc-100">
+                    <p className="max-w-36 truncate text-xs font-medium leading-tight text-zinc-100">
                       {user.full_name}
                     </p>
                   </div>
-                  {user.is_platform_admin && (
-                    <span className="hidden rounded bg-orange-500/15 px-1.5 py-0.5 text-[10px] font-medium text-orange-300 md:inline">
-                      Superadmin
-                    </span>
-                  )}
                   <ChevronDown
                     className={cn(
-                      "h-3.5 w-3.5 text-zinc-500 transition-transform",
-                      profileMenuOpen && "rotate-180"
+                      "h-3.5 w-3.5 text-zinc-500 transition-transform duration-150 group-hover:text-zinc-300",
+                      profileMenuOpen && "rotate-180 text-zinc-200"
                     )}
                   />
                 </button>
@@ -406,41 +407,78 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 {profileMenuOpen && (
                   <div
                     role="menu"
-                    className="absolute right-0 mt-1.5 w-64 rounded-xl border border-white/[0.08] bg-[#1F2127] p-1.5 shadow-2xl"
+                    className="absolute right-0 mt-2 w-72 origin-top-right rounded-2xl border border-white/[0.1] bg-[#18191E]/95 p-2 shadow-2xl shadow-black/75 backdrop-blur-xl"
                   >
-                    <div className="flex items-center gap-2.5 rounded-lg px-2.5 py-2">
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange-500/15 text-xs font-semibold text-orange-300">
-                        {initials}
+                    <div className="rounded-xl border border-white/[0.06] bg-gradient-to-br from-white/[0.05] to-transparent p-3">
+                      <div className="flex items-center gap-3">
+                        <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-orange-500 to-amber-600 text-xs font-bold text-white shadow-md ring-2 ring-orange-400/25">
+                          {initials}
+                          <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-[#18191E]" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold text-zinc-100">
+                            {user.full_name}
+                          </p>
+                          <p className="truncate text-xs text-zinc-400">{user.email}</p>
+                        </div>
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-semibold text-zinc-100">
-                          {user.full_name}
-                        </p>
-                        <p className="truncate text-[11px] text-zinc-400">{user.email}</p>
+
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                         {user.is_platform_admin && (
-                          <span className="mt-1 inline-block rounded bg-orange-500/15 px-1.5 py-0.5 text-[10px] font-medium text-orange-300">
-                            Platform Superadmin
+                          <span className="inline-flex items-center gap-1 rounded-full border border-orange-500/25 bg-orange-500/10 px-2 py-0.5 text-[10px] font-medium text-orange-300">
+                            <ShieldCheck className="h-3 w-3 text-orange-400" />
+                            Superadmin
+                          </span>
+                        )}
+                        {activeStation && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-zinc-300">
+                            <Radio className="h-2.5 w-2.5 text-zinc-400" />
+                            <span className="max-w-28 truncate">{activeStation.station_name}</span>
+                            <span className="uppercase text-zinc-500">
+                              · {activeStation.role.replace("_", " ")}
+                            </span>
                           </span>
                         )}
                       </div>
                     </div>
 
-                    <div className="my-1 border-t border-white/[0.06]" />
+                    <div className="mt-1.5 space-y-0.5">
+                      {user.is_platform_admin && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setProfileMenuOpen(false);
+                            navigate("/configurations/providers");
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.06] hover:text-white"
+                        >
+                          <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-white/[0.05] text-zinc-400">
+                            <Settings className="h-3.5 w-3.5" />
+                          </span>
+                          <span>Platform Configurations</span>
+                        </button>
+                      )}
 
-                    {user.is_platform_admin && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setProfileMenuOpen(false);
-                          navigate("/configurations/providers");
-                        }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-white/[0.06] hover:text-white"
-                      >
-                        <Settings className="h-3.5 w-3.5 text-zinc-400" />
-                        <span>Platform Configurations</span>
-                      </button>
-                    )}
+                      {isStationAdmin && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setProfileMenuOpen(false);
+                            navigate("/team");
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.06] hover:text-white"
+                        >
+                          <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-white/[0.05] text-zinc-400">
+                            <Users className="h-3.5 w-3.5" />
+                          </span>
+                          <span>Station Team</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="my-1.5 border-t border-white/[0.06]" />
 
                     <button
                       type="button"
@@ -449,9 +487,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         setProfileMenuOpen(false);
                         setLogoutModalOpen(true);
                       }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/10 hover:text-rose-200"
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-rose-400 transition hover:bg-rose-500/12 hover:text-rose-300"
                     >
-                      <LogOut className="h-3.5 w-3.5" />
+                      <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-rose-500/10 text-rose-400">
+                        <LogOut className="h-3.5 w-3.5" />
+                      </span>
                       <span>Sign out</span>
                     </button>
                   </div>
@@ -483,7 +523,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         open={notifOpen}
         onClose={() => setNotifOpen(false)}
         title="Workflow Notifications"
-        description="Updates for script submissions, approvals, and change requests."
+        description="Updates for script submissions, reviews, and audio generation."
         footer={
           <>
             {unreadCount > 0 && (
@@ -507,7 +547,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <EmptyState
             icon={<Bell className="h-5 w-5 text-zinc-400" />}
             title="No notifications yet"
-            description="Review decisions and script submissions for this station will appear here."
+            description="Script submissions, reviews, and completed audio takes for this station will appear here."
           />
         ) : (
           <div className="max-h-80 divide-y divide-white/[0.06] overflow-y-auto">

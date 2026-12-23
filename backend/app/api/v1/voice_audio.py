@@ -1,9 +1,10 @@
 import re
+from contextlib import suppress
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import FileResponse
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -340,6 +341,7 @@ async def list_audio_assets(
     file_format: str | None = Query(default=None),
     script_id: UUID | None = Query(default=None),
     include_archived: bool = Query(default=False),
+    archived_only: bool = Query(default=False),
     ctx: StationContext = Depends(get_station_context),
     db: AsyncSession = Depends(get_db),
 ) -> list[AudioAssetOut]:
@@ -349,7 +351,9 @@ async def list_audio_assets(
         .options(selectinload(AudioAsset.script_revision))
         .where(AudioAsset.station_id == ctx.station.id)
     )
-    if not include_archived:
+    if archived_only:
+        stmt = stmt.where(AudioAsset.is_archived.is_(True))
+    elif not include_archived:
         stmt = stmt.where(AudioAsset.is_archived.is_(False))
     if language is not None:
         stmt = stmt.where(AudioAsset.language == language)
@@ -428,6 +432,115 @@ async def archive_audio_asset(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audio asset not found")
 
     asset.is_archived = True
+    db.add(
+        AuditEvent(
+            station_id=ctx.station.id,
+            actor_user_id=ctx.user.id,
+            action="audio.archived",
+            resource_type="audio_asset",
+            resource_id=str(asset.id),
+            details={"title": asset.title},
+        )
+    )
     await db.commit()
     await db.refresh(asset)
     return _asset_to_out(asset)
+
+
+@router.post("/audio/{asset_id}/unarchive", response_model=AudioAssetOut)
+async def unarchive_audio_asset(
+    asset_id: UUID,
+    ctx: StationContext = Depends(get_station_context),
+    db: AsyncSession = Depends(get_db),
+) -> AudioAssetOut:
+    """Restore an archived audio asset back to the active Audio Library."""
+    res = await db.execute(
+        select(AudioAsset)
+        .options(selectinload(AudioAsset.script_revision))
+        .where(AudioAsset.id == asset_id, AudioAsset.station_id == ctx.station.id)
+    )
+    asset = res.scalar_one_or_none()
+    if not asset:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audio asset not found")
+
+    if asset.is_archived:
+        asset.is_archived = False
+        db.add(
+            AuditEvent(
+                station_id=ctx.station.id,
+                actor_user_id=ctx.user.id,
+                action="audio.unarchived",
+                resource_type="audio_asset",
+                resource_id=str(asset.id),
+                details={"title": asset.title},
+            )
+        )
+        await db.commit()
+        await db.refresh(asset)
+    return _asset_to_out(asset)
+
+
+@router.delete("/audio/{asset_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_audio_asset(
+    asset_id: UUID,
+    ctx: StationContext = Depends(get_station_context),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Permanently delete a generated audio asset and its media file from storage."""
+    res = await db.execute(
+        select(AudioAsset).where(
+            AudioAsset.id == asset_id, AudioAsset.station_id == ctx.station.id
+        )
+    )
+    asset = res.scalar_one_or_none()
+    if not asset:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Audio asset not found")
+
+    storage_key = asset.storage_key
+    script_id = asset.script_id
+    title = asset.title
+
+    await db.execute(
+        update(GenerationJob)
+        .where(GenerationJob.audio_asset_id == asset.id, GenerationJob.station_id == ctx.station.id)
+        .values(audio_asset_id=None)
+    )
+    await db.execute(
+        delete(AudioAsset).where(AudioAsset.id == asset.id, AudioAsset.station_id == ctx.station.id)
+    )
+
+    remaining_res = await db.execute(
+        select(AudioAsset.id)
+        .where(
+            AudioAsset.script_id == script_id,
+            AudioAsset.station_id == ctx.station.id,
+            AudioAsset.is_archived.is_(False),
+        )
+        .limit(1)
+    )
+    if remaining_res.scalar_one_or_none() is None:
+        script = (
+            await db.execute(
+                select(Script).where(Script.id == script_id, Script.station_id == ctx.station.id)
+            )
+        ).scalar_one_or_none()
+        if script and not script.is_archived and script.status == ScriptStatus.AUDIO_GENERATED:
+            script.status = ScriptStatus.APPROVED
+
+    db.add(
+        AuditEvent(
+            station_id=ctx.station.id,
+            actor_user_id=ctx.user.id,
+            action="audio.deleted",
+            resource_type="audio_asset",
+            resource_id=str(asset_id),
+            details={"title": title},
+        )
+    )
+    await db.commit()
+
+    storage = LocalDiskStorage(get_settings().MEDIA_ROOT)
+    with suppress(Exception):
+        storage.delete(storage_key)
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

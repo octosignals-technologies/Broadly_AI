@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
+  ArchiveRestore,
   ArrowLeft,
   Check,
   Clock,
@@ -16,9 +17,11 @@ import {
   Save,
   Send,
   Sparkles,
+  Trash2,
   XCircle,
 } from "lucide-react";
 import {
+  ActionMenu,
   Alert,
   AudioPreviewCard,
   Badge,
@@ -81,7 +84,7 @@ export function ScriptDetailPage() {
 
   const [inspectRevision, setInspectRevision] = useState<ScriptRevisionOut | null>(null);
   const [detailsModalOpen, setDetailsModalOpen] = useState(false);
-  const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<"archive" | "restore" | "delete" | null>(null);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
 
   // AI Transform modal state
@@ -255,9 +258,45 @@ export function ScriptDetailPage() {
       }),
     onSuccess: async () => {
       toast({ title: "Script archived", variant: "info" });
-      setArchiveConfirmOpen(false);
-      await queryClient.invalidateQueries({ queryKey: ["scripts", stationId] });
+      setConfirmAction(null);
+      await invalidateAll();
+    },
+  });
+
+  const unarchiveMutation = useMutation({
+    mutationFn: () =>
+      apiFetch<ScriptDetailOut>(`/stations/${stationId}/scripts/${scriptId}/unarchive`, {
+        method: "POST",
+      }),
+    onSuccess: async () => {
+      toast({ title: "Script restored from archive", variant: "success" });
+      setConfirmAction(null);
+      await invalidateAll();
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: () =>
+      apiFetch<void>(`/stations/${stationId}/scripts/${scriptId}`, {
+        method: "DELETE",
+      }),
+    onSuccess: async () => {
+      toast({ title: "Script permanently deleted", variant: "info" });
+      setConfirmAction(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["scripts", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["audio-assets", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["voice-jobs", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["review-queue", stationId] }),
+      ]);
       navigate("/scripts");
+    },
+    onError: (err) => {
+      toast({
+        title: "Delete failed",
+        description: err instanceof ApiError ? err.message : "Unexpected error",
+        variant: "error",
+      });
     },
   });
 
@@ -390,25 +429,42 @@ export function ScriptDetailPage() {
             </Button>
           )}
           <div className="hidden h-5 w-px bg-white/[0.08] sm:block" />
-          <Button
-            size="icon"
-            variant="ghost"
-            title="Duplicate script"
-            aria-label="Duplicate script"
-            leftIcon={<Copy className="h-3.5 w-3.5" />}
-            loading={duplicateMutation.isPending}
-            onClick={() => duplicateMutation.mutate()}
+          <ActionMenu
+            items={[
+              {
+                id: "duplicate",
+                label: "Duplicate Script",
+                icon: <Copy className="h-3.5 w-3.5" />,
+                onClick: () => duplicateMutation.mutate(),
+              },
+              ...(script.is_archived
+                ? [
+                    {
+                      id: "restore",
+                      label: "Restore from Archive",
+                      icon: <ArchiveRestore className="h-3.5 w-3.5" />,
+                      onClick: () => setConfirmAction("restore"),
+                    },
+                  ]
+                : [
+                    {
+                      id: "archive",
+                      label: "Archive Script",
+                      icon: <Archive className="h-3.5 w-3.5" />,
+                      dividerBefore: true,
+                      onClick: () => setConfirmAction("archive"),
+                    },
+                  ]),
+              {
+                id: "delete",
+                label: "Delete Permanently",
+                icon: <Trash2 className="h-3.5 w-3.5" />,
+                variant: "danger",
+                dividerBefore: script.is_archived,
+                onClick: () => setConfirmAction("delete"),
+              },
+            ]}
           />
-          {!script.is_archived && (
-            <Button
-              size="icon"
-              variant="ghost"
-              title="Archive script"
-              aria-label="Archive script"
-              leftIcon={<Archive className="h-3.5 w-3.5" />}
-              onClick={() => setArchiveConfirmOpen(true)}
-            />
-          )}
         </div>
       </div>
 
@@ -425,8 +481,21 @@ export function ScriptDetailPage() {
       )}
 
       {script.is_archived && (
-        <Alert variant="info" title="Archived Script">
-          This script is archived and read-only. Copy it to create a new active draft.
+        <Alert
+          variant="info"
+          title="Archived Script"
+          action={
+            <Button
+              size="sm"
+              variant="secondary"
+              leftIcon={<ArchiveRestore className="h-3.5 w-3.5" />}
+              onClick={() => setConfirmAction("restore")}
+            >
+              Restore Script
+            </Button>
+          }
+        >
+          This script is archived and read-only. Restore it to edit/generate audio again, or copy it to create a new draft.
         </Alert>
       )}
 
@@ -842,16 +911,50 @@ export function ScriptDetailPage() {
         </div>
       </Modal>
 
-      <ConfirmModal
-        open={archiveConfirmOpen}
-        onClose={() => setArchiveConfirmOpen(false)}
-        onConfirm={() => archiveMutation.mutate()}
-        loading={archiveMutation.isPending}
-        title="Archive this script?"
-        description="Archived scripts become read-only while keeping all revisions intact."
-        confirmLabel="Archive"
-        variant="danger"
-      />
+      {(() => {
+        const meta = confirmAction
+          ? {
+              archive: {
+                title: "Archive this script?",
+                description:
+                  "Archived scripts become read-only while keeping all revisions intact. You can restore it anytime.",
+                confirmLabel: "Archive",
+                variant: "danger" as const,
+                loading: archiveMutation.isPending,
+                onConfirm: () => archiveMutation.mutate(),
+              },
+              restore: {
+                title: "Restore this script?",
+                description: `"${script.title}" will be restored back to your Active Script Library.`,
+                confirmLabel: "Restore Script",
+                variant: "primary" as const,
+                loading: unarchiveMutation.isPending,
+                onConfirm: () => unarchiveMutation.mutate(),
+              },
+              delete: {
+                title: "Delete script permanently?",
+                description: `This permanently removes "${script.title}", all revision history, and any generated audio files.`,
+                confirmLabel: "Delete Permanently",
+                variant: "danger" as const,
+                loading: deleteMutation.isPending,
+                onConfirm: () => deleteMutation.mutate(),
+              },
+            }[confirmAction]
+          : null;
+
+        return (
+          <ConfirmModal
+            open={Boolean(confirmAction)}
+            onClose={() => setConfirmAction(null)}
+            onConfirm={() => meta?.onConfirm()}
+            loading={meta?.loading ?? false}
+            title={meta?.title ?? ""}
+            description={meta?.description ?? ""}
+            confirmLabel={meta?.confirmLabel ?? "Confirm"}
+            variant={meta?.variant ?? "primary"}
+          />
+        );
+      })()}
 
       {/* AI Script Assistant Transform Modal */}
       <Modal

@@ -11,6 +11,7 @@ from app.core.deps import require_platform_admin
 from app.core.security import hash_password, revoke_all_user_sessions
 from app.models import (
     AIProviderConfig,
+    AudioAsset,
     AuditEvent,
     Station,
     StationMembership,
@@ -426,16 +427,54 @@ async def update_voice_preset_as_superadmin(
     admin: User = Depends(require_platform_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminVoicePresetOut:
-    """Superadmin: toggle active status or rename an existing TTS voice preset."""
+    """Superadmin: update metadata, capabilities, or active status of a TTS voice preset."""
     res = await db.execute(select(VoicePreset).where(VoicePreset.id == voice_id))
     preset = res.scalar_one_or_none()
     if not preset:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Voice preset not found")
 
+    next_provider = (
+        payload.provider_key.strip().lower()
+        if payload.provider_key is not None
+        else preset.provider_key
+    )
+    next_code = payload.voice_code.strip() if payload.voice_code is not None else preset.voice_code
+    if next_provider != preset.provider_key or next_code != preset.voice_code:
+        dup = await db.execute(
+            select(VoicePreset.id).where(
+                VoicePreset.provider_key == next_provider,
+                VoicePreset.voice_code == next_code,
+                VoicePreset.id != voice_id,
+            )
+        )
+        if dup.scalar_one_or_none():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Another voice preset already uses this provider and voice code",
+            )
+        preset.provider_key = next_provider
+        preset.voice_code = next_code
+
     if payload.display_name is not None:
         preset.display_name = payload.display_name.strip()
+        await db.execute(
+            update(AudioAsset)
+            .where(AudioAsset.voice_preset_id == preset.id)
+            .values(voice_name=preset.display_name)
+        )
+    if payload.language is not None:
+        preset.language = payload.language
+    if payload.gender is not None:
+        preset.gender = payload.gender.strip() or None
     if payload.description is not None:
         preset.description = payload.description.strip() or None
+    if payload.supports_speed is not None or payload.supports_pitch is not None:
+        caps = dict(preset.capabilities or {})
+        if payload.supports_speed is not None:
+            caps["supports_speed"] = payload.supports_speed
+        if payload.supports_pitch is not None:
+            caps["supports_pitch"] = payload.supports_pitch
+        preset.capabilities = caps
     if payload.is_active is not None:
         preset.is_active = payload.is_active
 
@@ -445,7 +484,7 @@ async def update_voice_preset_as_superadmin(
             action="admin.voice_preset_updated",
             resource_type="voice_preset",
             resource_id=str(preset.id),
-            details={"is_active": preset.is_active},
+            details={"is_active": preset.is_active, "display_name": preset.display_name},
         )
     )
     await db.commit()

@@ -1,9 +1,25 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, Check, Clock, Copy, FileText, Mic, Plus, Search, Send } from "lucide-react";
 import {
+  Archive,
+  ArchiveRestore,
+  AudioLines,
+  Check,
+  Clock,
+  Copy,
+  Download,
+  FileText,
+  Play,
+  Plus,
+  Search,
+  Send,
+  Trash2,
+} from "lucide-react";
+import {
+  ActionMenu,
   Alert,
+  AudioPreviewCard,
   Badge,
   Button,
   Card,
@@ -21,11 +37,13 @@ import { useAuth } from "@/contexts/AuthContext";
 import {
   apiFetch,
   ApiError,
+  AudioAssetOut,
   LANGUAGE_OPTIONS,
   RevisionSourceType,
   SCRIPT_CONTENT_TYPE_OPTIONS,
   ScriptContentType,
   ScriptDetailOut,
+  ScriptLatestAudioOut,
   ScriptStatus,
   ScriptSummaryOut,
   ScriptTemplateOut,
@@ -48,6 +66,7 @@ export function ScriptsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [languageFilter, setLanguageFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [title, setTitle] = useState("");
@@ -58,9 +77,77 @@ export function ScriptsPage() {
   const [targetDuration, setTargetDuration] = useState("");
   const [content, setContent] = useState("");
 
-  const [archiveTarget, setArchiveTarget] = useState<ScriptSummaryOut | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{
+    mode: "archive" | "restore" | "delete";
+    script: ScriptSummaryOut;
+  } | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
   const [quickVoiceScriptId, setQuickVoiceScriptId] = useState<string | null>(null);
+  const [previewState, setPreviewState] = useState<{
+    script: ScriptSummaryOut;
+    audio: ScriptLatestAudioOut;
+  } | null>(null);
+  const [audioActionScriptId, setAudioActionScriptId] = useState<string | null>(null);
+
+  const resolveLatestAudio = async (s: ScriptSummaryOut): Promise<ScriptLatestAudioOut | null> => {
+    if (s.latest_audio) return s.latest_audio;
+    if (!stationId) return null;
+    const assets = await apiFetch<AudioAssetOut[]>(`/stations/${stationId}/audio?script_id=${s.id}`);
+    const latest = assets[0];
+    if (!latest) return null;
+    return {
+      id: latest.id,
+      revision_number: latest.revision_number,
+      voice_name: latest.voice_name,
+      file_format: latest.file_format,
+      file_size_bytes: latest.file_size_bytes,
+      duration_seconds: latest.duration_seconds,
+    };
+  };
+
+  const handleOpenPreview = async (s: ScriptSummaryOut) => {
+    setAudioActionScriptId(s.id);
+    try {
+      const audio = await resolveLatestAudio(s);
+      if (!audio) {
+        setQuickVoiceScriptId(s.id);
+        return;
+      }
+      setPreviewState({ script: s, audio });
+    } catch (err) {
+      toast({
+        title: "Could not load audio preview",
+        description: err instanceof ApiError ? err.message : "Unexpected error",
+        variant: "error",
+      });
+    } finally {
+      setAudioActionScriptId(null);
+    }
+  };
+
+  const handleDownloadGenerated = async (s: ScriptSummaryOut) => {
+    setAudioActionScriptId(s.id);
+    try {
+      const audio = await resolveLatestAudio(s);
+      if (!audio) {
+        toast({
+          title: "No audio file found",
+          description: "Generate voice audio for this script first.",
+          variant: "warning",
+        });
+        return;
+      }
+      window.location.href = `/api/v1/stations/${stationId}/audio/${audio.id}/download`;
+    } catch (err) {
+      toast({
+        title: "Download failed",
+        description: err instanceof ApiError ? err.message : "Unexpected error",
+        variant: "error",
+      });
+    } finally {
+      setAudioActionScriptId(null);
+    }
+  };
 
   const stationQuery = useQuery({
     queryKey: ["station", stationId],
@@ -85,14 +172,21 @@ export function ScriptsPage() {
     setContent(tpl.template_text);
   };
 
+  const isArchivedView = showArchived || statusFilter === "archived";
+
   const scriptsQuery = useQuery({
-    queryKey: ["scripts", stationId, searchQuery, languageFilter, statusFilter],
+    queryKey: ["scripts", stationId, searchQuery, languageFilter, statusFilter, showArchived],
     queryFn: () => {
       const params = new URLSearchParams();
       if (searchQuery.trim()) params.set("q", searchQuery.trim());
       if (languageFilter) params.set("language", languageFilter);
-      if (statusFilter) params.set("status", statusFilter);
-      if (statusFilter === "archived") params.set("include_archived", "true");
+      if (isArchivedView) {
+        params.set("include_archived", "true");
+        params.set("archived_only", "true");
+        params.set("status", "archived");
+      } else if (statusFilter) {
+        params.set("status", statusFilter);
+      }
       const qs = params.toString();
       return apiFetch<ScriptSummaryOut[]>(
         `/stations/${stationId}/scripts${qs ? `?${qs}` : ""}`
@@ -134,6 +228,8 @@ export function ScriptsPage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["scripts", stationId] }),
         queryClient.invalidateQueries({ queryKey: ["review-queue", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard-analytics", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["station-analytics", stationId] }),
       ]);
       if (nextStep === "voice") {
         toast({
@@ -193,15 +289,80 @@ export function ScriptsPage() {
     onSuccess: async (archived) => {
       toast({
         title: "Script archived",
-        description: `"${archived.title}" moved to archive.`,
+        description: `"${archived.title}" moved to Archive.`,
         variant: "info",
       });
-      setArchiveTarget(null);
-      await queryClient.invalidateQueries({ queryKey: ["scripts", stationId] });
+      setConfirmAction(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["scripts", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["review-queue", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard-analytics", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["station-analytics", stationId] }),
+      ]);
     },
     onError: (err) => {
       toast({
         title: "Archive failed",
+        description: err instanceof ApiError ? err.message : "Unexpected error",
+        variant: "error",
+      });
+    },
+  });
+
+  const unarchiveMutation = useMutation({
+    mutationFn: (scriptId: string) =>
+      apiFetch<ScriptSummaryOut>(`/stations/${stationId}/scripts/${scriptId}/unarchive`, {
+        method: "POST",
+      }),
+    onSuccess: async (restored) => {
+      toast({
+        title: "Script restored",
+        description: `"${restored.title}" moved back to Active scripts.`,
+        variant: "success",
+      });
+      setConfirmAction(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["scripts", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["review-queue", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard-analytics", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["station-analytics", stationId] }),
+      ]);
+    },
+    onError: (err) => {
+      toast({
+        title: "Restore failed",
+        description: err instanceof ApiError ? err.message : "Unexpected error",
+        variant: "error",
+      });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (scriptId: string) =>
+      apiFetch<void>(`/stations/${stationId}/scripts/${scriptId}`, {
+        method: "DELETE",
+      }),
+    onSuccess: async () => {
+      const deletedTitle = confirmAction?.script.title ?? "Script";
+      toast({
+        title: "Script deleted",
+        description: `"${deletedTitle}" and its associated audio files were permanently removed.`,
+        variant: "info",
+      });
+      setConfirmAction(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["scripts", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["audio-assets", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["voice-jobs", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["review-queue", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["notifications", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard-analytics", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["station-analytics", stationId] }),
+      ]);
+    },
+    onError: (err) => {
+      toast({
+        title: "Delete failed",
         description: err instanceof ApiError ? err.message : "Unexpected error",
         variant: "error",
       });
@@ -223,6 +384,8 @@ export function ScriptsPage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["scripts", stationId] }),
         queryClient.invalidateQueries({ queryKey: ["review-queue", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard-analytics", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["station-analytics", stationId] }),
       ]);
     },
     onError: (err) => {
@@ -272,16 +435,47 @@ export function ScriptsPage() {
             Create, paste, review, and version Malayalam, Tamil & English scripts ready for voice generation.
           </p>
         </div>
-        <Button
-          size="sm"
-          leftIcon={<Plus className="h-3.5 w-3.5" />}
-          onClick={() => {
-            setLanguage(activeStation?.default_language ?? "ml");
-            setCreateOpen(true);
-          }}
-        >
-          New Script
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border border-white/[0.08] bg-[#16181D] p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setShowArchived(false);
+                if (statusFilter === "archived") setStatusFilter("");
+              }}
+              className={`rounded-md px-2.5 py-1 font-medium transition ${!isArchivedView
+                ? "bg-orange-500/20 text-orange-300"
+                : "text-zinc-400 hover:text-zinc-200"
+                }`}
+            >
+              Active
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowArchived(true);
+                if (statusFilter && statusFilter !== "archived") setStatusFilter("");
+              }}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition ${isArchivedView
+                ? "bg-orange-500/20 text-orange-300"
+                : "text-zinc-400 hover:text-zinc-200"
+                }`}
+            >
+              <Archive className="h-3 w-3" />
+              Archived
+            </button>
+          </div>
+          <Button
+            size="sm"
+            leftIcon={<Plus className="h-3.5 w-3.5" />}
+            onClick={() => {
+              setLanguage(activeStation?.default_language ?? "ml");
+              setCreateOpen(true);
+            }}
+          >
+            New Script
+          </Button>
+        </div>
       </div>
 
       {/* Filters Toolbar */}
@@ -311,9 +505,13 @@ export function ScriptsPage() {
           <div className="md:col-span-3">
             <Dropdown
               clearable
-              placeholder="All statuses"
-              value={statusFilter}
-              onChange={(v) => setStatusFilter(v as ScriptStatus | "")}
+              disabled={isArchivedView}
+              placeholder={isArchivedView ? "Archived only" : "All statuses"}
+              value={isArchivedView ? "" : statusFilter}
+              onChange={(v) => {
+                setStatusFilter(v as ScriptStatus | "");
+                setShowArchived(v === "archived");
+              }}
               options={[
                 { value: "draft", label: "Draft" },
                 { value: "submitted", label: "Submitted" },
@@ -341,16 +539,35 @@ export function ScriptsPage() {
           ) : (
             <DataTable
               className="rounded-none border-0"
-              data={scriptsQuery.data ?? []}
+              data={(scriptsQuery.data ?? []).filter((s) =>
+                isArchivedView ? s.is_archived : !s.is_archived
+              )}
               loading={scriptsQuery.isLoading}
               rowKey={(s) => s.id}
               onRowClick={(s) => navigate(`/scripts/${s.id}`)}
-              emptyTitle="No scripts match your filters"
-              emptyDescription="Write a manual script or paste an existing script to convert into audio."
+              emptyTitle={isArchivedView ? "No archived scripts" : "No scripts match your filters"}
+              emptyDescription={
+                isArchivedView
+                  ? "Scripts you archive appear here so you can restore or permanently delete them."
+                  : "Write a manual script or paste an existing script to convert into audio."
+              }
               emptyAction={
-                <Button size="sm" leftIcon={<Plus className="h-3.5 w-3.5" />} onClick={() => setCreateOpen(true)}>
-                  Create Script
-                </Button>
+                isArchivedView ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setShowArchived(false);
+                      setStatusFilter("");
+                    }}
+                  >
+                    View Active Scripts
+                  </Button>
+                ) : (
+                  <Button size="sm" leftIcon={<Plus className="h-3.5 w-3.5" />} onClick={() => setCreateOpen(true)}>
+                    Create Script
+                  </Button>
+                )
               }
               columns={[
                 {
@@ -380,7 +597,7 @@ export function ScriptsPage() {
                 },
                 {
                   key: "revision",
-                  header: "Rev",
+                  header: "Version",
                   render: (s) => (
                     <span className="font-mono text-xs text-zinc-300">
                       v{s.current_revision_number}
@@ -389,7 +606,7 @@ export function ScriptsPage() {
                 },
                 {
                   key: "duration",
-                  header: "Est. Time",
+                  header: "Read Time",
                   sortable: true,
                   sortValue: (s) => s.estimated_duration_seconds,
                   render: (s) => (
@@ -425,6 +642,63 @@ export function ScriptsPage() {
                       !s.is_archived &&
                       ["draft", "changes_requested", "rejected"].includes(s.status);
 
+                    const hasGeneratedAudio = Boolean(s.latest_audio || s.status === "audio_generated");
+                    const moreItems = s.is_archived
+                      ? [
+                        {
+                          id: "restore",
+                          label: "Restore Script",
+                          icon: <ArchiveRestore className="h-3.5 w-3.5" />,
+                          onClick: () => setConfirmAction({ mode: "restore", script: s }),
+                        },
+                        {
+                          id: "duplicate",
+                          label: "Duplicate as Draft",
+                          icon: <Copy className="h-3.5 w-3.5" />,
+                          onClick: () => duplicateMutation.mutate(s.id),
+                        },
+                        {
+                          id: "delete",
+                          label: "Delete Permanently",
+                          icon: <Trash2 className="h-3.5 w-3.5" />,
+                          variant: "danger" as const,
+                          dividerBefore: true,
+                          onClick: () => setConfirmAction({ mode: "delete", script: s }),
+                        },
+                      ]
+                      : [
+                        ...(hasGeneratedAudio
+                          ? [
+                            {
+                              id: "revoice",
+                              label: "New Voice Take",
+                              icon: <AudioLines className="h-3.5 w-3.5" />,
+                              onClick: () => setQuickVoiceScriptId(s.id),
+                            },
+                          ]
+                          : []),
+                        {
+                          id: "duplicate",
+                          label: "Duplicate",
+                          icon: <Copy className="h-3.5 w-3.5" />,
+                          onClick: () => duplicateMutation.mutate(s.id),
+                        },
+                        {
+                          id: "archive",
+                          label: "Archive",
+                          icon: <Archive className="h-3.5 w-3.5" />,
+                          dividerBefore: true,
+                          onClick: () => setConfirmAction({ mode: "archive", script: s }),
+                        },
+                        {
+                          id: "delete",
+                          label: "Delete Permanently",
+                          icon: <Trash2 className="h-3.5 w-3.5" />,
+                          variant: "danger" as const,
+                          onClick: () => setConfirmAction({ mode: "delete", script: s }),
+                        },
+                      ];
+
                     return (
                       <div
                         className="inline-flex items-center gap-1"
@@ -453,35 +727,49 @@ export function ScriptsPage() {
                             onClick={() => submitMutation.mutate(s.id)}
                           />
                         )}
-                        {!s.is_archived && (
+                        {!s.is_archived && hasGeneratedAudio && (
+                          <>
+                            <Button
+                              size="icon"
+                              variant="secondary"
+                              title="Play audio preview"
+                              aria-label="Play audio preview"
+                              loading={audioActionScriptId === s.id}
+                              leftIcon={<Play className="h-3.5 w-3.5" />}
+                              onClick={() => handleOpenPreview(s)}
+                            />
+                            <Button
+                              size="icon"
+                              variant="secondary"
+                              title="Download generated audio"
+                              aria-label="Download generated audio"
+                              leftIcon={<Download className="h-3.5 w-3.5" />}
+                              onClick={() => handleDownloadGenerated(s)}
+                            />
+                          </>
+                        )}
+                        {!s.is_archived && !hasGeneratedAudio && (
                           <Button
                             size="icon"
                             variant="secondary"
-                            title="Generate or preview voice audio"
+                            title="Generate voice audio"
                             aria-label="Generate voice audio"
-                            leftIcon={<Mic className="h-3.5 w-3.5" />}
+                            leftIcon={<AudioLines className="h-3.5 w-3.5" />}
                             onClick={() => setQuickVoiceScriptId(s.id)}
                           />
                         )}
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          title="Duplicate script"
-                          aria-label="Duplicate script"
-                          leftIcon={<Copy className="h-3.5 w-3.5" />}
-                          loading={duplicateMutation.isPending && duplicateMutation.variables === s.id}
-                          onClick={() => duplicateMutation.mutate(s.id)}
-                        />
-                        {!s.is_archived && (
+                        {s.is_archived && (
                           <Button
-                            size="icon"
-                            variant="ghost"
-                            title="Archive script"
-                            aria-label="Archive script"
-                            leftIcon={<Archive className="h-3.5 w-3.5" />}
-                            onClick={() => setArchiveTarget(s)}
-                          />
+                            size="sm"
+                            variant="secondary"
+                            title="Restore from archive"
+                            leftIcon={<ArchiveRestore className="h-3.5 w-3.5" />}
+                            onClick={() => setConfirmAction({ mode: "restore", script: s })}
+                          >
+                            Restore
+                          </Button>
                         )}
+                        <ActionMenu items={moreItems} />
                       </div>
                     );
                   },
@@ -498,12 +786,12 @@ export function ScriptsPage() {
         onClose={() => setCreateOpen(false)}
         size="lg"
         title="New Radio Script"
-        description="Creates a managed script record with immutable Revision v1."
+        description="Write or paste a script and save it to your library."
         footer={
           <div className="flex w-full items-center justify-between gap-3">
             <span className="inline-flex items-center gap-1.5 font-mono text-xs text-orange-300">
               <Clock className="h-3.5 w-3.5" />
-              Est. On-Air: {formatDuration(liveEstSeconds)}
+              Read Time: {formatDuration(liveEstSeconds)}
             </span>
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="ghost" onClick={() => setCreateOpen(false)}>
@@ -515,13 +803,13 @@ export function ScriptsPage() {
                 disabled={!title.trim() || !content.trim()}
                 onClick={() => createMutation.mutate("draft")}
               >
-                Save Script (v1)
+                Save Script
               </Button>
               {canQuickVoiceCreate ? (
                 <Button
                   loading={createMutation.isPending && createMutation.variables === "voice"}
                   disabled={!title.trim() || !content.trim()}
-                  leftIcon={<Mic className="h-3.5 w-3.5" />}
+                  leftIcon={<AudioLines className="h-3.5 w-3.5" />}
                   onClick={() => createMutation.mutate("voice")}
                 >
                   Save & Voice
@@ -619,22 +907,106 @@ export function ScriptsPage() {
         </div>
       </Modal>
 
-      <ConfirmModal
-        open={Boolean(archiveTarget)}
-        onClose={() => setArchiveTarget(null)}
-        onConfirm={() => archiveTarget && archiveMutation.mutate(archiveTarget.id)}
-        loading={archiveMutation.isPending}
-        title="Archive this script?"
-        description={`"${archiveTarget?.title ?? ""}" will be moved out of the active library while preserving its revision history.`}
-        confirmLabel="Archive Script"
-        variant="danger"
-      />
+      {(() => {
+        const meta = confirmAction
+          ? {
+            archive: {
+              title: "Archive this script?",
+              description: `"${confirmAction.script.title}" will move to the Archived tab so you can restore it anytime.`,
+              confirmLabel: "Archive Script",
+              variant: "danger" as const,
+              loading: archiveMutation.isPending,
+              onConfirm: () => archiveMutation.mutate(confirmAction.script.id),
+            },
+            restore: {
+              title: "Restore this script?",
+              description: `"${confirmAction.script.title}" will be restored back to your Active Script Library.`,
+              confirmLabel: "Restore Script",
+              variant: "primary" as const,
+              loading: unarchiveMutation.isPending,
+              onConfirm: () => unarchiveMutation.mutate(confirmAction.script.id),
+            },
+            delete: {
+              title: "Delete script permanently?",
+              description: `This will permanently delete "${confirmAction.script.title}", all revision history, and any generated audio files. This cannot be undone.`,
+              confirmLabel: "Delete Permanently",
+              variant: "danger" as const,
+              loading: deleteMutation.isPending,
+              onConfirm: () => deleteMutation.mutate(confirmAction.script.id),
+            },
+          }[confirmAction.mode]
+          : null;
+
+        return (
+          <ConfirmModal
+            open={Boolean(confirmAction)}
+            onClose={() => setConfirmAction(null)}
+            onConfirm={() => meta?.onConfirm()}
+            loading={meta?.loading ?? false}
+            title={meta?.title ?? ""}
+            description={meta?.description ?? ""}
+            confirmLabel={meta?.confirmLabel ?? "Confirm"}
+            variant={meta?.variant ?? "primary"}
+          />
+        );
+      })()}
 
       <VoiceSynthesisModal
         open={Boolean(quickVoiceScriptId)}
         onClose={() => setQuickVoiceScriptId(null)}
         initialScriptId={quickVoiceScriptId ?? ""}
       />
+
+      {/* Generated Audio Preview Modal */}
+      <Modal
+        open={Boolean(previewState)}
+        onClose={() => setPreviewState(null)}
+        size="md"
+        title={previewState?.script.title ?? "Audio Preview"}
+        description={
+          previewState
+            ? `${previewState.audio.voice_name} · ${previewState.audio.file_format.toUpperCase()} (${Math.max(1, Math.round(previewState.audio.file_size_bytes / 1024))} KB)`
+            : undefined
+        }
+        footer={
+          <div className="flex w-full items-center justify-between gap-2">
+            {previewState ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                leftIcon={<AudioLines className="h-3.5 w-3.5" />}
+                onClick={() => {
+                  const id = previewState.script.id;
+                  setPreviewState(null);
+                  setQuickVoiceScriptId(id);
+                }}
+              >
+                New Voice Take
+              </Button>
+            ) : (
+              <span />
+            )}
+            <Button variant="ghost" onClick={() => setPreviewState(null)}>
+              Close
+            </Button>
+          </div>
+        }
+      >
+        {previewState && (
+          <AudioPreviewCard
+            autoPlay
+            title={previewState.script.title}
+            language={previewState.script.language}
+            revisionLabel={`Version v${previewState.audio.revision_number}`}
+            durationSeconds={previewState.audio.duration_seconds}
+            voiceName={previewState.audio.voice_name}
+            streamUrl={`/api/v1/stations/${stationId}/audio/${previewState.audio.id}/stream`}
+            onDownload={() => {
+              window.location.href = `/api/v1/stations/${stationId}/audio/${previewState.audio.id}/download`;
+            }}
+          />
+        )}
+      </Modal>
     </div>
   );
 }

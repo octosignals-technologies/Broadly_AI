@@ -90,9 +90,10 @@ async def postprocess_broadcast_audio(
     *,
     loudness_normalize: bool = True,
     fade_ms: int = 150,
+    delivery_mode: str = "rj_expressive",
 ) -> tuple[bytes, float]:
     """
-    Apply broadcast-grade loudness normalization (-16 LUFS) and smooth intro/outro fades via FFmpeg,
+    Apply broadcast-grade style EQ, loudness normalization, and smooth fades via FFmpeg,
     then return (processed_bytes, duration_seconds).
     """
     ext = "wav" if file_format.lower() == "wav" else "mp3"
@@ -107,7 +108,22 @@ async def postprocess_broadcast_audio(
 
         filters: list[str] = []
         if loudness_normalize:
-            filters.append("loudnorm=I=-16:TP=-1.5:LRA=11")
+            if delivery_mode == "rj_expressive":
+                filters.extend(
+                    [
+                        "equalizer=f=220:t=q:w=1.2:g=1.5",
+                        "equalizer=f=3200:t=q:w=1.4:g=2.0",
+                        "acompressor=threshold=-18dB:ratio=2.2:attack=10:release=120",
+                        "loudnorm=I=-15.5:TP=-1.5:LRA=9",
+                    ]
+                )
+            else:
+                filters.extend(
+                    [
+                        "highpass=f=85",
+                        "loudnorm=I=-16.5:TP=-1.5:LRA=11",
+                    ]
+                )
         if fade_ms > 0 and duration > 0.5:
             fade_sec = min(1.0, fade_ms / 1000.0)
             fade_out_start = max(0.05, round(duration - fade_sec, 3))

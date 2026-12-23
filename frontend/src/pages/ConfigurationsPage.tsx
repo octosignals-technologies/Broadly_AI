@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Navigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Search, Settings, ShieldAlert, UserPlus } from "lucide-react";
+import { Pencil, Plus, Search, Settings, ShieldAlert, UserPlus } from "lucide-react";
 import {
   Alert,
   Badge,
@@ -102,14 +102,16 @@ export function ConfigurationsPage() {
   const [stationSlug, setStationSlug] = useState("");
   const [stationLang, setStationLang] = useState<SupportedLanguage>("ml");
 
-  // Create voice preset modal
-  const [createVoiceOpen, setCreateVoiceOpen] = useState(false);
+  // Create / edit voice preset modal & disable confirm
+  const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+  const [editingVoice, setEditingVoice] = useState<AdminVoicePresetOut | null>(null);
   const [voiceProviderKey, setVoiceProviderKey] = useState("sarvam");
   const [voiceCode, setVoiceCode] = useState("");
   const [voiceDisplayName, setVoiceDisplayName] = useState("");
   const [voiceLang, setVoiceLang] = useState<SupportedLanguage>("ml");
   const [voiceGender, setVoiceGender] = useState("Female");
   const [voiceDesc, setVoiceDesc] = useState("");
+  const [toggleVoiceTarget, setToggleVoiceTarget] = useState<AdminVoicePresetOut | null>(null);
 
   if (!user?.is_platform_admin) {
     return <Navigate to="/dashboard" replace />;
@@ -160,37 +162,69 @@ export function ConfigurationsPage() {
     });
   }, [usersQuery.data, userSearch]);
 
-  const createVoiceMutation = useMutation({
-    mutationFn: () =>
-      apiFetch<AdminVoicePresetOut>("/admin/voices", {
-        method: "POST",
-        body: JSON.stringify({
-          provider_key: voiceProviderKey,
-          voice_code: voiceCode.trim(),
-          display_name: voiceDisplayName.trim(),
-          language: voiceLang,
-          gender: voiceGender.trim() || null,
-          description: voiceDesc.trim() || null,
-          supports_speed: true,
-          supports_pitch: voiceProviderKey !== "elevenlabs",
-        }),
-      }),
-    onSuccess: async (created) => {
-      toast({
-        title: "Voice preset added",
-        description: created.display_name,
-        variant: "success",
-      });
-      setCreateVoiceOpen(false);
+  const openVoiceModal = (preset: AdminVoicePresetOut | null) => {
+    setEditingVoice(preset);
+    if (preset) {
+      setVoiceProviderKey(preset.provider_key);
+      setVoiceCode(preset.voice_code);
+      setVoiceDisplayName(preset.display_name);
+      setVoiceLang(preset.language);
+      setVoiceGender(preset.gender ?? "");
+      setVoiceDesc(preset.description ?? "");
+    } else {
+      setVoiceProviderKey("lares");
       setVoiceCode("");
       setVoiceDisplayName("");
+      setVoiceLang("ml");
+      setVoiceGender("Female");
       setVoiceDesc("");
-      await queryClient.invalidateQueries({ queryKey: ["admin-voices"] });
-      await queryClient.invalidateQueries({ queryKey: ["voice-catalog"] });
+    }
+    setVoiceModalOpen(true);
+  };
+
+  const saveVoiceMutation = useMutation({
+    mutationFn: () => {
+      const payload = {
+        provider_key: voiceProviderKey,
+        voice_code: voiceCode.trim(),
+        display_name: voiceDisplayName.trim(),
+        language: voiceLang,
+        gender: voiceGender.trim() || null,
+        description: voiceDesc.trim() || null,
+        supports_speed: true,
+        supports_pitch: voiceProviderKey !== "elevenlabs",
+      };
+      if (editingVoice) {
+        return apiFetch<AdminVoicePresetOut>(`/admin/voices/${editingVoice.id}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+      }
+      return apiFetch<AdminVoicePresetOut>("/admin/voices", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    },
+    onSuccess: async (saved) => {
+      toast({
+        title: editingVoice ? "Voice preset updated" : "Voice preset added",
+        description: saved.display_name,
+        variant: "success",
+      });
+      setVoiceModalOpen(false);
+      setEditingVoice(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["admin-voices"] }),
+        queryClient.invalidateQueries({ queryKey: ["voice-catalog"] }),
+        queryClient.invalidateQueries({ queryKey: ["audio-assets"] }),
+        queryClient.invalidateQueries({ queryKey: ["scripts"] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard-analytics"] }),
+        queryClient.invalidateQueries({ queryKey: ["station-analytics"] }),
+      ]);
     },
     onError: (err) => {
       toast({
-        title: "Failed to add voice",
+        title: editingVoice ? "Failed to update voice" : "Failed to add voice",
         description: err instanceof ApiError ? err.message : "Unexpected error",
         variant: "error",
       });
@@ -203,9 +237,28 @@ export function ConfigurationsPage() {
         method: "PATCH",
         body: JSON.stringify({ is_active: !v.is_active }),
       }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["admin-voices"] });
-      await queryClient.invalidateQueries({ queryKey: ["voice-catalog"] });
+    onSuccess: async (updated) => {
+      toast({
+        title: updated.is_active ? "Voice preset enabled" : "Voice preset disabled",
+        description: updated.display_name,
+        variant: updated.is_active ? "success" : "info",
+      });
+      setToggleVoiceTarget(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["admin-voices"] }),
+        queryClient.invalidateQueries({ queryKey: ["voice-catalog"] }),
+        queryClient.invalidateQueries({ queryKey: ["audio-assets"] }),
+        queryClient.invalidateQueries({ queryKey: ["scripts"] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard-analytics"] }),
+        queryClient.invalidateQueries({ queryKey: ["station-analytics"] }),
+      ]);
+    },
+    onError: (err) => {
+      toast({
+        title: "Action failed",
+        description: err instanceof ApiError ? err.message : "Unexpected error",
+        variant: "error",
+      });
     },
   });
 
@@ -376,7 +429,7 @@ export function ConfigurationsPage() {
           <Button
             size="sm"
             leftIcon={<Plus className="h-3.5 w-3.5" />}
-            onClick={() => setCreateVoiceOpen(true)}
+            onClick={() => openVoiceModal(null)}
           >
             Add Voice Preset
           </Button>
@@ -577,13 +630,26 @@ export function ConfigurationsPage() {
                     header: "Action",
                     align: "right",
                     render: (v) => (
-                      <Button
-                        size="sm"
-                        variant={v.is_active ? "outline" : "secondary"}
-                        onClick={() => toggleVoiceMutation.mutate(v)}
+                      <div
+                        className="inline-flex items-center gap-1.5"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        {v.is_active ? "Disable" : "Enable"}
-                      </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          title="Edit voice preset"
+                          aria-label="Edit voice preset"
+                          leftIcon={<Pencil className="h-3.5 w-3.5" />}
+                          onClick={() => openVoiceModal(v)}
+                        />
+                        <Button
+                          size="sm"
+                          variant={v.is_active ? "outline" : "secondary"}
+                          onClick={() => setToggleVoiceTarget(v)}
+                        >
+                          {v.is_active ? "Disable" : "Enable"}
+                        </Button>
+                      </div>
                     ),
                   },
                 ]}
@@ -1028,24 +1094,52 @@ export function ConfigurationsPage() {
         variant={toggleUserTarget?.is_active ? "danger" : "primary"}
       />
 
-      {/* Add Custom Voice Preset Modal */}
+      <ConfirmModal
+        open={Boolean(toggleVoiceTarget)}
+        onClose={() => setToggleVoiceTarget(null)}
+        onConfirm={() => toggleVoiceTarget && toggleVoiceMutation.mutate(toggleVoiceTarget)}
+        loading={toggleVoiceMutation.isPending}
+        title={toggleVoiceTarget?.is_active ? "Disable Voice Preset?" : "Enable Voice Preset?"}
+        description={
+          toggleVoiceTarget?.is_active
+            ? `"${toggleVoiceTarget.display_name}" will be hidden from Voice Studio for all stations. Previously generated audio remains intact.`
+            : `"${toggleVoiceTarget?.display_name ?? ""}" will become selectable in Voice Studio again.`
+        }
+        confirmLabel={toggleVoiceTarget?.is_active ? "Disable" : "Enable"}
+        variant={toggleVoiceTarget?.is_active ? "danger" : "primary"}
+      />
+
+      {/* Add / Edit TTS Voice Preset Modal */}
       <Modal
-        open={createVoiceOpen}
-        onClose={() => setCreateVoiceOpen(false)}
+        open={voiceModalOpen}
+        onClose={() => {
+          setVoiceModalOpen(false);
+          setEditingVoice(null);
+        }}
         size="md"
-        title="Add TTS Voice Preset"
-        description="Register a provider voice ID for use in Voice Studio."
+        title={editingVoice ? "Edit TTS Voice Preset" : "Add TTS Voice Preset"}
+        description={
+          editingVoice
+            ? "Update voice display label, language, provider voice ID, or metadata."
+            : "Register a provider voice ID for use in Voice Studio."
+        }
         footer={
           <>
-            <Button variant="ghost" onClick={() => setCreateVoiceOpen(false)}>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setVoiceModalOpen(false);
+                setEditingVoice(null);
+              }}
+            >
               Cancel
             </Button>
             <Button
-              loading={createVoiceMutation.isPending}
+              loading={saveVoiceMutation.isPending}
               disabled={!voiceCode.trim() || !voiceDisplayName.trim()}
-              onClick={() => createVoiceMutation.mutate()}
+              onClick={() => saveVoiceMutation.mutate()}
             >
-              Add Voice
+              {editingVoice ? "Save Changes" : "Add Voice"}
             </Button>
           </>
         }

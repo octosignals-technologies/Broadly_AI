@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, Download, ExternalLink, Headphones, Mic, Play, Search } from "lucide-react";
+import { Archive, ArchiveRestore, Download, ExternalLink, Headphones, Mic, Play, Search, Trash2 } from "lucide-react";
 import {
+  ActionMenu,
   Alert,
   AudioPreviewCard,
   Badge,
@@ -31,16 +32,24 @@ export function AudioLibraryPage() {
   const [search, setSearch] = useState("");
   const [languageFilter, setLanguageFilter] = useState("");
   const [formatFilter, setFormatFilter] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
   const [previewAsset, setPreviewAsset] = useState<AudioAssetOut | null>(null);
-  const [archiveTarget, setArchiveTarget] = useState<AudioAssetOut | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{
+    mode: "archive" | "restore" | "delete";
+    asset: AudioAssetOut;
+  } | null>(null);
 
   const audioQuery = useQuery({
-    queryKey: ["audio-assets", stationId, search, languageFilter, formatFilter],
+    queryKey: ["audio-assets", stationId, search, languageFilter, formatFilter, showArchived],
     queryFn: () => {
       const params = new URLSearchParams();
       if (search.trim()) params.set("q", search.trim());
       if (languageFilter) params.set("language", languageFilter);
       if (formatFilter) params.set("file_format", formatFilter);
+      if (showArchived) {
+        params.set("include_archived", "true");
+        params.set("archived_only", "true");
+      }
       const qs = params.toString();
       return apiFetch<AudioAssetOut[]>(
         `/stations/${stationId}/audio${qs ? `?${qs}` : ""}`
@@ -57,12 +66,72 @@ export function AudioLibraryPage() {
     onSuccess: async (asset) => {
       toast({ title: "Audio archived", description: asset.title, variant: "info" });
       if (previewAsset?.id === asset.id) setPreviewAsset(null);
-      setArchiveTarget(null);
-      await queryClient.invalidateQueries({ queryKey: ["audio-assets", stationId] });
+      setConfirmAction(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["audio-assets", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["scripts", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard-analytics", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["station-analytics", stationId] }),
+      ]);
     },
     onError: (err) => {
       toast({
         title: "Archive failed",
+        description: err instanceof ApiError ? err.message : "Unexpected error",
+        variant: "error",
+      });
+    },
+  });
+
+  const unarchiveMutation = useMutation({
+    mutationFn: (assetId: string) =>
+      apiFetch<AudioAssetOut>(`/stations/${stationId}/audio/${assetId}/unarchive`, {
+        method: "POST",
+      }),
+    onSuccess: async (asset) => {
+      toast({ title: "Audio restored", description: asset.title, variant: "success" });
+      setConfirmAction(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["audio-assets", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["scripts", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard-analytics", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["station-analytics", stationId] }),
+      ]);
+    },
+    onError: (err) => {
+      toast({
+        title: "Restore failed",
+        description: err instanceof ApiError ? err.message : "Unexpected error",
+        variant: "error",
+      });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (assetId: string) =>
+      apiFetch<void>(`/stations/${stationId}/audio/${assetId}`, {
+        method: "DELETE",
+      }),
+    onSuccess: async () => {
+      const deletedTitle = confirmAction?.asset.title ?? "Audio asset";
+      toast({
+        title: "Audio permanently deleted",
+        description: `${deletedTitle} was removed from storage.`,
+        variant: "info",
+      });
+      if (previewAsset?.id === confirmAction?.asset.id) setPreviewAsset(null);
+      setConfirmAction(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["audio-assets", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["scripts", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["voice-jobs", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard-analytics", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["station-analytics", stationId] }),
+      ]);
+    },
+    onError: (err) => {
+      toast({
+        title: "Delete failed",
         description: err instanceof ApiError ? err.message : "Unexpected error",
         variant: "error",
       });
@@ -79,14 +148,39 @@ export function AudioLibraryPage() {
         <div>
           <h1 className="text-lg font-semibold tracking-tight text-zinc-100">Audio Library</h1>
           <p className="text-xs text-zinc-400">
-            Preview, download, and manage broadcast audio linked to exact script revisions.
+            Listen, download, and manage saved voice recordings for your station.
           </p>
         </div>
-        <Link to="/voice-studio">
-          <Button size="sm" leftIcon={<Mic className="h-3.5 w-3.5" />}>
-            Voice Studio
-          </Button>
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border border-white/[0.08] bg-[#16181D] p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setShowArchived(false)}
+              className={`rounded-md px-2.5 py-1 font-medium transition ${!showArchived
+                ? "bg-orange-500/20 text-orange-300"
+                : "text-zinc-400 hover:text-zinc-200"
+                }`}
+            >
+              Active
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowArchived(true)}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition ${showArchived
+                ? "bg-orange-500/20 text-orange-300"
+                : "text-zinc-400 hover:text-zinc-200"
+                }`}
+            >
+              <Archive className="h-3 w-3" />
+              Archived
+            </button>
+          </div>
+          <Link to="/voice-studio">
+            <Button size="sm" leftIcon={<Mic className="h-3.5 w-3.5" />}>
+              Voice Studio
+            </Button>
+          </Link>
+        </div>
       </div>
 
       {/* Filters Bar */}
@@ -140,23 +234,35 @@ export function AudioLibraryPage() {
           ) : (
             <DataTable
               className="rounded-none border-0"
-              data={audioQuery.data ?? []}
+              data={(audioQuery.data ?? []).filter((a) =>
+                showArchived ? a.is_archived : !a.is_archived
+              )}
               loading={audioQuery.isLoading}
               rowKey={(a) => a.id}
               onRowClick={(a) => setPreviewAsset(a)}
-              emptyTitle="No generated audio yet"
-              emptyDescription="Approve a script and synthesize it in AI Voice Studio to build your audio library."
+              emptyTitle={showArchived ? "No archived audio" : "No generated audio yet"}
+              emptyDescription={
+                showArchived
+                  ? "Audio recordings you archive appear here so you can restore or permanently delete them."
+                  : "Approve a script and synthesize it in AI Voice Studio to build your audio library."
+              }
               emptyAction={
-                <Link to="/voice-studio">
-                  <Button size="sm" leftIcon={<Mic className="h-3.5 w-3.5" />}>
-                    Open Voice Studio
+                showArchived ? (
+                  <Button size="sm" variant="secondary" onClick={() => setShowArchived(false)}>
+                    View Active Audio
                   </Button>
-                </Link>
+                ) : (
+                  <Link to="/voice-studio">
+                    <Button size="sm" leftIcon={<Mic className="h-3.5 w-3.5" />}>
+                      Open Voice Studio
+                    </Button>
+                  </Link>
+                )
               }
               columns={[
                 {
                   key: "title",
-                  header: "Audio Take",
+                  header: "Audio Recording",
                   sortable: true,
                   sortValue: (a) => a.title,
                   render: (a) => (
@@ -166,7 +272,7 @@ export function AudioLibraryPage() {
                         <p className="malayalam-text font-medium text-zinc-100">{a.title}</p>
                         <p className="text-xs text-zinc-400">
                           {a.voice_name} ·{" "}
-                          {a.delivery_mode === "rj_expressive" ? "RJ Expressive" : "Standard"}
+                          {a.delivery_mode === "rj_expressive" ? "Friendly RJ" : "Announcement"}
                         </p>
                       </div>
                     </div>
@@ -229,37 +335,87 @@ export function AudioLibraryPage() {
                       className="inline-flex items-center gap-1"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <Button
-                        size="icon"
-                        variant="secondary"
-                        title="Play preview"
-                        aria-label="Play preview"
-                        leftIcon={<Play className="h-3.5 w-3.5" />}
-                        onClick={() => setPreviewAsset(a)}
-                      />
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        title="Download audio"
-                        aria-label="Download audio"
-                        leftIcon={<Download className="h-3.5 w-3.5" />}
-                        onClick={() => downloadAsset(a)}
-                      />
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        title="View source script"
-                        aria-label="View source script"
-                        leftIcon={<ExternalLink className="h-3.5 w-3.5" />}
-                        onClick={() => navigate(`/scripts/${a.script_id}`)}
-                      />
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        title="Archive audio"
-                        aria-label="Archive audio"
-                        leftIcon={<Archive className="h-3.5 w-3.5" />}
-                        onClick={() => setArchiveTarget(a)}
+                      {!a.is_archived ? (
+                        <>
+                          <Button
+                            size="icon"
+                            variant="secondary"
+                            title="Play preview"
+                            aria-label="Play preview"
+                            leftIcon={<Play className="h-3.5 w-3.5" />}
+                            onClick={() => setPreviewAsset(a)}
+                          />
+                          <Button
+                            size="icon"
+                            variant="secondary"
+                            title="Download audio"
+                            aria-label="Download audio"
+                            leftIcon={<Download className="h-3.5 w-3.5" />}
+                            onClick={() => downloadAsset(a)}
+                          />
+                        </>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          title="Restore audio"
+                          leftIcon={<ArchiveRestore className="h-3.5 w-3.5" />}
+                          onClick={() => setConfirmAction({ mode: "restore", asset: a })}
+                        >
+                          Restore
+                        </Button>
+                      )}
+                      <ActionMenu
+                        items={[
+                          ...(a.is_archived
+                            ? [
+                              {
+                                id: "play",
+                                label: "Play Preview",
+                                icon: <Play className="h-3.5 w-3.5" />,
+                                onClick: () => setPreviewAsset(a),
+                              },
+                              {
+                                id: "download",
+                                label: "Download Audio",
+                                icon: <Download className="h-3.5 w-3.5" />,
+                                onClick: () => downloadAsset(a),
+                              },
+                            ]
+                            : []),
+                          {
+                            id: "source",
+                            label: "View Source Script",
+                            icon: <ExternalLink className="h-3.5 w-3.5" />,
+                            onClick: () => navigate(`/scripts/${a.script_id}`),
+                          },
+                          ...(!a.is_archived
+                            ? [
+                              {
+                                id: "archive",
+                                label: "Archive",
+                                icon: <Archive className="h-3.5 w-3.5" />,
+                                dividerBefore: true,
+                                onClick: () => setConfirmAction({ mode: "archive", asset: a }),
+                              },
+                            ]
+                            : [
+                              {
+                                id: "restore",
+                                label: "Restore Audio",
+                                icon: <ArchiveRestore className="h-3.5 w-3.5" />,
+                                dividerBefore: true,
+                                onClick: () => setConfirmAction({ mode: "restore", asset: a }),
+                              },
+                            ]),
+                          {
+                            id: "delete",
+                            label: "Delete Permanently",
+                            icon: <Trash2 className="h-3.5 w-3.5" />,
+                            variant: "danger",
+                            onClick: () => setConfirmAction({ mode: "delete", asset: a }),
+                          },
+                        ]}
                       />
                     </div>
                   ),
@@ -300,6 +456,7 @@ export function AudioLibraryPage() {
       >
         {previewAsset && (
           <AudioPreviewCard
+            autoPlay
             title={previewAsset.title}
             subtitle={`${previewAsset.file_format.toUpperCase()} · ${previewAsset.delivery_mode === "rj_expressive" ? "RJ Expressive" : "Standard"}`}
             language={previewAsset.language}
@@ -312,16 +469,49 @@ export function AudioLibraryPage() {
         )}
       </Modal>
 
-      <ConfirmModal
-        open={Boolean(archiveTarget)}
-        onClose={() => setArchiveTarget(null)}
-        onConfirm={() => archiveTarget && archiveMutation.mutate(archiveTarget.id)}
-        loading={archiveMutation.isPending}
-        title="Archive audio asset?"
-        description={`"${archiveTarget?.title ?? ""}" will be hidden from the active Audio Library.`}
-        confirmLabel="Archive"
-        variant="danger"
-      />
+      {(() => {
+        const meta = confirmAction
+          ? {
+            archive: {
+              title: "Archive audio asset?",
+              description: `"${confirmAction.asset.title}" will move to the Archived tab so you can restore it anytime.`,
+              confirmLabel: "Archive",
+              variant: "danger" as const,
+              loading: archiveMutation.isPending,
+              onConfirm: () => archiveMutation.mutate(confirmAction.asset.id),
+            },
+            restore: {
+              title: "Restore audio asset?",
+              description: `"${confirmAction.asset.title}" will be restored back to the active Audio Library.`,
+              confirmLabel: "Restore Audio",
+              variant: "primary" as const,
+              loading: unarchiveMutation.isPending,
+              onConfirm: () => unarchiveMutation.mutate(confirmAction.asset.id),
+            },
+            delete: {
+              title: "Delete audio permanently?",
+              description: `This will permanently delete "${confirmAction.asset.title}" and remove its audio file from disk.`,
+              confirmLabel: "Delete Permanently",
+              variant: "danger" as const,
+              loading: deleteMutation.isPending,
+              onConfirm: () => deleteMutation.mutate(confirmAction.asset.id),
+            },
+          }[confirmAction.mode]
+          : null;
+
+        return (
+          <ConfirmModal
+            open={Boolean(confirmAction)}
+            onClose={() => setConfirmAction(null)}
+            onConfirm={() => meta?.onConfirm()}
+            loading={meta?.loading ?? false}
+            title={meta?.title ?? ""}
+            description={meta?.description ?? ""}
+            confirmLabel={meta?.confirmLabel ?? "Confirm"}
+            variant={meta?.variant ?? "primary"}
+          />
+        );
+      })()}
     </div>
   );
 }

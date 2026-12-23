@@ -14,6 +14,7 @@ export interface AudioPreviewCardProps {
   durationSeconds: number;
   voiceName: string;
   streamUrl?: string;
+  autoPlay?: boolean;
   onDownload?: () => void;
 }
 
@@ -33,6 +34,7 @@ export function AudioPreviewCard({
   durationSeconds,
   voiceName,
   streamUrl,
+  autoPlay = false,
   onDownload,
 }: AudioPreviewCardProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -43,6 +45,21 @@ export function AudioPreviewCard({
   useEffect(() => {
     setMeasuredDuration(durationSeconds);
   }, [durationSeconds]);
+
+  useEffect(() => {
+    setCurrentTime(0);
+    const el = audioRef.current;
+    if (!el || !streamUrl) return;
+    if (autoPlay) {
+      el.currentTime = 0;
+      void el.play().catch(() => {
+        setPlaying(false);
+      });
+    }
+    return () => {
+      el.pause();
+    };
+  }, [autoPlay, streamUrl]);
 
   const togglePlay = () => {
     if (!streamUrl || !audioRef.current) {
@@ -71,6 +88,7 @@ export function AudioPreviewCard({
         <audio
           ref={audioRef}
           src={streamUrl}
+          autoPlay={autoPlay}
           preload="metadata"
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}

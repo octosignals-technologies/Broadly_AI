@@ -1,18 +1,24 @@
+from contextlib import suppress
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, or_, select
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.deps import StationContext, get_station_context
 from app.core.malayalam import estimate_reading_duration_seconds, normalize_script_text
+from app.core.storage import LocalDiskStorage
 from app.models import (
+    AudioAsset,
     AuditEvent,
+    GenerationJob,
     Program,
     RevisionReviewStatus,
     Script,
+    ScriptReview,
     ScriptRevision,
     ScriptStatus,
     SupportedLanguage,
@@ -20,6 +26,7 @@ from app.models import (
 from app.schemas.scripts import (
     ScriptCreate,
     ScriptDetailOut,
+    ScriptLatestAudioOut,
     ScriptRevisionOut,
     ScriptSummaryOut,
     ScriptUpdate,
@@ -45,7 +52,38 @@ async def _validate_station_program(
     return program
 
 
-def _to_summary(script: Script) -> ScriptSummaryOut:
+async def _latest_audio_map(
+    db: AsyncSession, station_id: UUID, script_ids: list[UUID]
+) -> dict[UUID, ScriptLatestAudioOut]:
+    if not script_ids:
+        return {}
+    res = await db.execute(
+        select(AudioAsset)
+        .options(selectinload(AudioAsset.script_revision))
+        .where(
+            AudioAsset.station_id == station_id,
+            AudioAsset.script_id.in_(script_ids),
+            AudioAsset.is_archived.is_(False),
+        )
+        .order_by(AudioAsset.created_at.desc())
+    )
+    latest: dict[UUID, ScriptLatestAudioOut] = {}
+    for asset in res.scalars().all():
+        if asset.script_id not in latest:
+            latest[asset.script_id] = ScriptLatestAudioOut(
+                id=asset.id,
+                revision_number=asset.script_revision.revision_number if asset.script_revision else 1,
+                voice_name=asset.voice_name,
+                file_format=asset.file_format,
+                file_size_bytes=asset.file_size_bytes,
+                duration_seconds=asset.duration_seconds,
+            )
+    return latest
+
+
+def _to_summary(
+    script: Script, latest_audio: ScriptLatestAudioOut | None = None
+) -> ScriptSummaryOut:
     rev = script.current_revision
     return ScriptSummaryOut(
         id=script.id,
@@ -65,11 +103,14 @@ def _to_summary(script: Script) -> ScriptSummaryOut:
         created_by_id=script.created_by_id,
         created_at=script.created_at,
         updated_at=script.updated_at,
+        latest_audio=latest_audio,
     )
 
 
-def _to_detail(script: Script) -> ScriptDetailOut:
-    summary = _to_summary(script)
+def _to_detail(
+    script: Script, latest_audio: ScriptLatestAudioOut | None = None
+) -> ScriptDetailOut:
+    summary = _to_summary(script, latest_audio=latest_audio)
     revisions = sorted(script.revisions, key=lambda r: r.revision_number, reverse=True)
     current_content = (
         script.current_revision.content
@@ -90,6 +131,7 @@ async def list_scripts(
     language: SupportedLanguage | None = Query(default=None),
     status_filter: ScriptStatus | None = Query(default=None, alias="status"),
     include_archived: bool = Query(default=False),
+    archived_only: bool = Query(default=False),
     ctx: StationContext = Depends(get_station_context),
     db: AsyncSession = Depends(get_db),
 ) -> list[ScriptSummaryOut]:
@@ -99,7 +141,9 @@ async def list_scripts(
         .options(selectinload(Script.program), selectinload(Script.current_revision))
         .where(Script.station_id == ctx.station.id)
     )
-    if not include_archived:
+    if archived_only:
+        stmt = stmt.where(Script.is_archived.is_(True))
+    elif not include_archived:
         stmt = stmt.where(Script.is_archived.is_(False))
     if program_id is not None:
         stmt = stmt.where(Script.program_id == program_id)
@@ -112,8 +156,9 @@ async def list_scripts(
         stmt = stmt.where(or_(Script.title.ilike(pattern), Script.topic.ilike(pattern)))
 
     stmt = stmt.order_by(Script.updated_at.desc())
-    res = await db.execute(stmt)
-    return [_to_summary(s) for s in res.scalars().all()]
+    scripts = (await db.execute(stmt)).scalars().all()
+    audio_map = await _latest_audio_map(db, ctx.station.id, [s.id for s in scripts])
+    return [_to_summary(s, latest_audio=audio_map.get(s.id)) for s in scripts]
 
 
 @router.post("", response_model=ScriptDetailOut, status_code=status.HTTP_201_CREATED)
@@ -195,7 +240,8 @@ async def get_script(
     script = res.scalar_one_or_none()
     if not script:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Script not found")
-    return _to_detail(script)
+    audio_map = await _latest_audio_map(db, ctx.station.id, [script.id])
+    return _to_detail(script, latest_audio=audio_map.get(script.id))
 
 
 @router.patch("/{script_id}", response_model=ScriptDetailOut)
@@ -347,6 +393,22 @@ async def duplicate_script(
     return await get_script(copy_script.id, ctx=ctx, db=db)
 
 
+def _restored_status_for_script(script: Script, has_audio: bool) -> ScriptStatus:
+    """Determine the proper workflow status when restoring an archived script."""
+    if has_audio:
+        return ScriptStatus.AUDIO_GENERATED
+    rev = script.current_revision
+    if not rev:
+        return ScriptStatus.DRAFT
+    mapping = {
+        RevisionReviewStatus.APPROVED: ScriptStatus.APPROVED,
+        RevisionReviewStatus.SUBMITTED: ScriptStatus.SUBMITTED,
+        RevisionReviewStatus.CHANGES_REQUESTED: ScriptStatus.CHANGES_REQUESTED,
+        RevisionReviewStatus.REJECTED: ScriptStatus.REJECTED,
+    }
+    return mapping.get(rev.review_status, ScriptStatus.DRAFT)
+
+
 @router.post("/{script_id}/archive", response_model=ScriptSummaryOut)
 async def archive_script(
     script_id: UUID,
@@ -377,4 +439,124 @@ async def archive_script(
     )
     await db.commit()
     await db.refresh(script)
-    return _to_summary(script)
+    audio_map = await _latest_audio_map(db, ctx.station.id, [script.id])
+    return _to_summary(script, latest_audio=audio_map.get(script.id))
+
+
+@router.post("/{script_id}/unarchive", response_model=ScriptSummaryOut)
+async def unarchive_script(
+    script_id: UUID,
+    ctx: StationContext = Depends(get_station_context),
+    db: AsyncSession = Depends(get_db),
+) -> ScriptSummaryOut:
+    """Restore an archived script back to its pre-archive workflow status."""
+    res = await db.execute(
+        select(Script)
+        .options(selectinload(Script.program), selectinload(Script.current_revision))
+        .where(Script.id == script_id, Script.station_id == ctx.station.id)
+    )
+    script = res.scalar_one_or_none()
+    if not script:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Script not found")
+
+    audio_map = await _latest_audio_map(db, ctx.station.id, [script.id])
+    latest_audio = audio_map.get(script.id)
+    if script.is_archived:
+        script.is_archived = False
+        has_current_audio = bool(
+            latest_audio
+            and script.current_revision
+            and latest_audio.revision_number == script.current_revision.revision_number
+        )
+        script.status = _restored_status_for_script(script, has_audio=has_current_audio)
+        db.add(
+            AuditEvent(
+                station_id=ctx.station.id,
+                actor_user_id=ctx.user.id,
+                action="script.unarchived",
+                resource_type="script",
+                resource_id=str(script.id),
+                details={"title": script.title, "restored_status": script.status.value},
+            )
+        )
+        await db.commit()
+        await db.refresh(script)
+    return _to_summary(script, latest_audio=latest_audio)
+
+
+@router.delete("/{script_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_script(
+    script_id: UUID,
+    ctx: StationContext = Depends(get_station_context),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Permanently delete a script, its revisions/reviews/jobs, and associated audio files."""
+    res = await db.execute(
+        select(Script).where(Script.id == script_id, Script.station_id == ctx.station.id)
+    )
+    script = res.scalar_one_or_none()
+    if not script:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Script not found")
+
+    title = script.title
+    storage_keys = list(
+        (
+            await db.execute(
+                select(AudioAsset.storage_key).where(
+                    AudioAsset.script_id == script.id,
+                    AudioAsset.station_id == ctx.station.id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    script.current_revision_id = None
+    await db.flush()
+    await db.execute(
+        update(GenerationJob)
+        .where(GenerationJob.script_id == script.id, GenerationJob.station_id == ctx.station.id)
+        .values(audio_asset_id=None)
+    )
+    await db.execute(
+        delete(AudioAsset).where(
+            AudioAsset.script_id == script.id, AudioAsset.station_id == ctx.station.id
+        )
+    )
+    await db.execute(
+        delete(GenerationJob).where(
+            GenerationJob.script_id == script.id, GenerationJob.station_id == ctx.station.id
+        )
+    )
+    await db.execute(
+        delete(ScriptReview).where(
+            ScriptReview.script_id == script.id, ScriptReview.station_id == ctx.station.id
+        )
+    )
+    await db.execute(
+        delete(ScriptRevision).where(
+            ScriptRevision.script_id == script.id, ScriptRevision.station_id == ctx.station.id
+        )
+    )
+    await db.execute(
+        delete(Script).where(Script.id == script.id, Script.station_id == ctx.station.id)
+    )
+    db.add(
+        AuditEvent(
+            station_id=ctx.station.id,
+            actor_user_id=ctx.user.id,
+            action="script.deleted",
+            resource_type="script",
+            resource_id=str(script_id),
+            details={"title": title, "deleted_audio_files": len(storage_keys)},
+        )
+    )
+    await db.commit()
+
+    storage = LocalDiskStorage(get_settings().MEDIA_ROOT)
+    for key in storage_keys:
+        with suppress(Exception):
+            storage.delete(key)
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

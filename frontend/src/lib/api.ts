@@ -130,6 +130,15 @@ export interface ScriptRevisionOut {
   created_at: string;
 }
 
+export interface ScriptLatestAudioOut {
+  id: string;
+  revision_number: number;
+  voice_name: string;
+  file_format: string;
+  file_size_bytes: number;
+  duration_seconds: number;
+}
+
 export interface ScriptSummaryOut {
   id: string;
   station_id: string;
@@ -148,6 +157,7 @@ export interface ScriptSummaryOut {
   created_by_id: string | null;
   created_at: string;
   updated_at: string;
+  latest_audio?: ScriptLatestAudioOut | null;
 }
 
 export interface ScriptDetailOut extends ScriptSummaryOut {

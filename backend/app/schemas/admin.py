@@ -98,6 +98,12 @@ class AdminVoicePresetCreate(BaseModel):
 
 
 class AdminVoicePresetUpdate(BaseModel):
+    provider_key: str | None = Field(default=None, min_length=2, max_length=64)
+    voice_code: str | None = Field(default=None, min_length=1, max_length=120)
     display_name: str | None = Field(default=None, min_length=2, max_length=160)
+    language: SupportedLanguage | None = None
+    gender: str | None = Field(default=None, max_length=32)
     description: str | None = Field(default=None, max_length=280)
+    supports_speed: bool | None = None
+    supports_pitch: bool | None = None
     is_active: bool | None = None

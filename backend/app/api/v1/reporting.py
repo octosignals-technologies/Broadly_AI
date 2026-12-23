@@ -198,7 +198,7 @@ async def get_station_analytics(
 
     window_audio_rows = (
         await db.execute(
-            select(AudioAsset, VoicePreset.voice_code)
+            select(AudioAsset, VoicePreset.voice_code, VoicePreset.display_name)
             .outerjoin(VoicePreset, AudioAsset.voice_preset_id == VoicePreset.id)
             .where(*window_audio_conds)
         )
@@ -211,7 +211,7 @@ async def get_station_analytics(
         lambda: {"name": "Unknown", "scripts": 0, "ai": 0, "audio": 0, "dur": 0.0}
     )
 
-    for asset, v_code in window_audio_rows:
+    for asset, v_code, v_display_name in window_audio_rows:
         fmt_key = (asset.file_format or "mp3").lower()
         format_map[fmt_key]["count"] += 1
         format_map[fmt_key]["dur"] += float(asset.duration_seconds or 0.0)
@@ -231,7 +231,7 @@ async def get_station_analytics(
             {
                 "voice_preset_id": asset.voice_preset_id,
                 "voice_code": v_code or asset.voice_name,
-                "voice_name": asset.voice_name,
+                "voice_name": v_display_name or asset.voice_name,
                 "provider_key": asset.provider_key,
                 "language": asset.language,
                 "jobs_succeeded": 0,

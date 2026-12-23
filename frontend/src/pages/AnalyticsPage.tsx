@@ -348,10 +348,10 @@ export function AnalyticsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold tracking-tight text-zinc-100">
-            Analytics, Quotas & Audit
+            Reports & Usage
           </h1>
           <p className="text-xs text-zinc-400">
-            Track Malayalam & English output, storage footprint, monthly quotas, and audit history.
+            Track scripts, voice recordings, monthly limits, and team activity.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -388,7 +388,7 @@ export function AnalyticsPage() {
             leftIcon={<Shield className="h-3.5 w-3.5" />}
             onClick={() => setActiveTab("audit")}
           >
-            Station Audit Log
+            Activity History
           </Button>
         )}
         {isPlatformAdmin && (
@@ -398,7 +398,7 @@ export function AnalyticsPage() {
             leftIcon={<Building2 className="h-3.5 w-3.5" />}
             onClick={() => setActiveTab("platform")}
           >
-            Platform & Quotas
+            All Stations & Limits
           </Button>
         )}
       </div>
@@ -406,9 +406,9 @@ export function AnalyticsPage() {
       {activeTab === "station" && (
         <div className="space-y-5">
           {(aiPct >= 80 || ttsPct >= 80) && (
-            <Alert variant="warning" title="Monthly Quota Approaching Limit">
-              Your station has used {aiPct}% of monthly AI script requests and {ttsPct}% of monthly
-              TTS audio duration.
+            <Alert variant="warning" title="Approaching Monthly Limit">
+              Your station has used {aiPct}% of monthly AI script drafts and {ttsPct}% of monthly
+              voice recording time.
             </Alert>
           )}
 
@@ -439,14 +439,14 @@ export function AnalyticsPage() {
                 <Card>
                   <CardContent className="space-y-1.5 p-4">
                     <div className="flex items-center justify-between text-xs text-zinc-400">
-                      <span>Generated Audio</span>
+                      <span>Saved Audio</span>
                       <Headphones className="h-3.5 w-3.5 text-orange-400" />
                     </div>
                     <p className="text-2xl font-semibold text-zinc-100">
                       {data.total_audio_assets}
                     </p>
                     <p className="text-[11px] text-zinc-500">
-                      Runtime {formatDuration(data.total_audio_duration_seconds)} ·{" "}
+                      Total {formatDuration(data.total_audio_duration_seconds)} ·{" "}
                       {formatBytes(data.total_storage_bytes)}
                     </p>
                   </CardContent>
@@ -455,14 +455,14 @@ export function AnalyticsPage() {
                 <Card>
                   <CardContent className="space-y-1.5 p-4">
                     <div className="flex items-center justify-between text-xs text-zinc-400">
-                      <span>AI Operations ({data.window_days}d)</span>
+                      <span>AI Drafts ({data.window_days}d)</span>
                       <Sparkles className="h-3.5 w-3.5 text-orange-400" />
                     </div>
                     <p className="text-2xl font-semibold text-zinc-100">
                       {data.ai_requests_in_window}
                     </p>
                     <p className="text-[11px] text-zinc-500">
-                      Drafts & transformations recorded
+                      New drafts & rewrites created
                     </p>
                   </CardContent>
                 </Card>
@@ -470,14 +470,14 @@ export function AnalyticsPage() {
                 <Card>
                   <CardContent className="space-y-1.5 p-4">
                     <div className="flex items-center justify-between text-xs text-zinc-400">
-                      <span>TTS Jobs ({data.window_days}d)</span>
+                      <span>Audio Created ({data.window_days}d)</span>
                       <Activity className="h-3.5 w-3.5 text-orange-400" />
                     </div>
                     <p className="text-2xl font-semibold text-zinc-100">
                       {data.tts_jobs_succeeded_in_window}
                     </p>
                     <p className="text-[11px] text-zinc-500">
-                      {data.tts_jobs_failed_in_window} failed jobs in window
+                      {data.tts_jobs_failed_in_window} unsuccessful attempts
                     </p>
                   </CardContent>
                 </Card>
@@ -487,17 +487,17 @@ export function AnalyticsPage() {
               <div className="grid gap-5 lg:grid-cols-12">
                 <Card className="lg:col-span-6">
                   <CardHeader>
-                    <CardTitle>Monthly Quota Utilization</CardTitle>
+                    <CardTitle>Monthly Usage Limits</CardTitle>
                     <CardDescription>
                       {data.quota.enforce_quotas
-                        ? "Hard limits enforced before queueing new AI or TTS work."
-                        : "Soft monitoring enabled (quota blocks paused by Platform Admin)."}
+                        ? "Monthly limits are active for AI drafts and voice recording."
+                        : "Usage tracking only (monthly limits are currently paused)."}
                     </CardDescription>
                   </CardHeader>
                   <CardContent className="space-y-4">
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="text-zinc-300">AI Script Generations</span>
+                        <span className="text-zinc-300">AI Script Drafts</span>
                         <span className="font-mono text-zinc-200">
                           {data.quota.ai_requests_used_month} /{" "}
                           {data.quota.monthly_ai_requests_limit} ({aiPct}%)
@@ -513,7 +513,7 @@ export function AnalyticsPage() {
 
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="text-zinc-300">TTS Synthesized Audio Duration</span>
+                        <span className="text-zinc-300">Voice Audio Time Used</span>
                         <span className="font-mono text-zinc-200">
                           {formatDuration(data.quota.tts_seconds_used_month)} /{" "}
                           {formatDuration(data.quota.monthly_tts_seconds_limit)} ({ttsPct}%)
@@ -567,8 +567,8 @@ export function AnalyticsPage() {
               <div className="grid gap-5 lg:grid-cols-12">
                 <Card className="lg:col-span-6">
                   <CardHeader>
-                    <CardTitle>Provider Consumption</CardTitle>
-                    <CardDescription>API calls & unit volume per provider.</CardDescription>
+                    <CardTitle>AI & Voice Breakdown</CardTitle>
+                    <CardDescription>Usage summary by service.</CardDescription>
                   </CardHeader>
                   <CardContent className="p-0">
                     <DataTable
@@ -576,15 +576,15 @@ export function AnalyticsPage() {
                       columns={providerColumns}
                       data={data.by_provider}
                       rowKey={(r) => `${r.provider}-${r.operation_type}`}
-                      emptyTitle="No AI or TTS usage recorded in this window."
+                      emptyTitle="No AI or voice activity in this date range."
                     />
                   </CardContent>
                 </Card>
 
                 <Card className="lg:col-span-6">
                   <CardHeader>
-                    <CardTitle>Daily Activity Trend</CardTitle>
-                    <CardDescription>Daily AI generations & synthesized audio.</CardDescription>
+                    <CardTitle>Daily Activity</CardTitle>
+                    <CardDescription>Daily AI drafts & voice recordings created.</CardDescription>
                   </CardHeader>
                   <CardContent className="p-0">
                     <DataTable

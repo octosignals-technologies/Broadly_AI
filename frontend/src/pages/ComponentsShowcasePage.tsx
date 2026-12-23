@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Activity, Check, FileText, Headphones, Mic, Plus, Radio, Search, Sparkles, Trash2 } from "lucide-react";
+import { Activity, Archive, Check, Copy, FileText, Headphones, Mic, Plus, Radio, Search, Sparkles, Trash2 } from "lucide-react";
 import {
+  ActionMenu,
   Alert,
   AudioPreviewCard,
   Badge,
@@ -516,6 +517,39 @@ export function ComponentsShowcasePage() {
                   sortable: true,
                   sortValue: (row) => row.durationSec,
                   render: (row) => <span className="font-mono text-xs tabular-nums text-zinc-400">{row.durationSec}s</span>,
+                },
+                {
+                  key: "more",
+                  header: "More",
+                  align: "right",
+                  render: (row) => (
+                    <ActionMenu
+                      items={[
+                        {
+                          id: "copy",
+                          label: "Duplicate",
+                          icon: <Copy className="h-3.5 w-3.5" />,
+                          onClick: () =>
+                            toast({ title: `Duplicated "${row.title}"`, variant: "info" }),
+                        },
+                        {
+                          id: "archive",
+                          label: "Archive",
+                          icon: <Archive className="h-3.5 w-3.5" />,
+                          dividerBefore: true,
+                          onClick: () =>
+                            toast({ title: `Archived "${row.title}"`, variant: "info" }),
+                        },
+                        {
+                          id: "delete",
+                          label: "Delete Permanently",
+                          icon: <Trash2 className="h-3.5 w-3.5" />,
+                          variant: "danger",
+                          onClick: () => setConfirmOpen(true),
+                        },
+                      ]}
+                    />
+                  ),
                 },
               ]}
             />

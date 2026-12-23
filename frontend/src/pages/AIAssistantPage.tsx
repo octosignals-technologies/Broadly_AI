@@ -206,7 +206,7 @@ export function AIAssistantPage() {
             }
             onClick={() => setBriefModalOpen(true)}
           >
-            {genResult ? "Edit Brief & Regenerate" : "New AI Brief"}
+            {genResult ? "Edit & Regenerate" : "New AI Script"}
           </Button>
         </div>
       </div>
@@ -217,15 +217,15 @@ export function AIAssistantPage() {
           <CardContent className="py-12">
             <EmptyState
               icon={<Sparkles className="h-5 w-5 text-orange-400" />}
-              title="Ready to draft your next broadcast segment"
-              description="Open the Broadcast Brief modal to pick Malayalam, Tamil, or English, tone, duration, and must-keep phrases. Generated text is always labeled as a draft for RJ review."
+              title="Ready to write your next radio script"
+              description="Choose language, style, target length, and key points to create script drafts you can edit before recording."
               action={
                 <Button
                   size="sm"
                   leftIcon={<Sparkles className="h-3.5 w-3.5" />}
                   onClick={() => setBriefModalOpen(true)}
                 >
-                  Create AI Brief
+                  Write Script with AI
                 </Button>
               }
             />
@@ -309,7 +309,7 @@ export function AIAssistantPage() {
                 leftIcon={<Save className="h-3.5 w-3.5" />}
                 onClick={() => saveDraftMutation.mutate("draft")}
               >
-                Save Draft (v1)
+                Save as Draft
               </Button>
               {canQuickVoice ? (
                 <Button
@@ -340,8 +340,8 @@ export function AIAssistantPage() {
         open={briefModalOpen}
         onClose={() => setBriefModalOpen(false)}
         size="lg"
-        title="New Broadcast Brief"
-        description="Configure language, tone, target runtime, and talking points to generate AI draft variations."
+        title="Write Script with AI"
+        description="Choose language, speaking style, target length, and key points to generate script options."
         footer={
           <div className="flex items-center justify-end gap-2">
             <Button variant="ghost" onClick={() => setBriefModalOpen(false)}>
@@ -353,14 +353,14 @@ export function AIAssistantPage() {
               leftIcon={<Sparkles className="h-3.5 w-3.5" />}
               onClick={() => generateMutation.mutate()}
             >
-              Generate AI Draft
+              Generate Draft
             </Button>
           </div>
         }
       >
         <div className="space-y-3.5">
           <Input
-            label="Topic / Segment Subject"
+            label="Topic / Subject"
             placeholder="e.g. Kochi Metro rain delay & evening chai vibes"
             value={topic}
             onChange={(e) => setTopic(e.target.value)}
@@ -378,14 +378,14 @@ export function AIAssistantPage() {
               }))}
             />
             <Dropdown
-              label="Content Type"
+              label="Show Type"
               searchable
               value={contentType}
               onChange={(val) => setContentType(val as ScriptContentType)}
               options={SCRIPT_CONTENT_TYPE_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
             />
             <Dropdown
-              label="Presentation Tone"
+              label="Speaking Style"
               value={tone}
               onChange={setTone}
               options={AI_TONE_OPTIONS}
@@ -394,7 +394,7 @@ export function AIAssistantPage() {
 
           <div className="grid gap-3 sm:grid-cols-3">
             <Input
-              label="Duration (sec)"
+              label="Target Length (sec)"
               type="number"
               min={10}
               max={600}
@@ -402,7 +402,7 @@ export function AIAssistantPage() {
               onChange={(e) => setTargetDuration(e.target.value)}
             />
             <Input
-              label="Variations"
+              label="Draft Options"
               type="number"
               min={1}
               max={3}
@@ -410,7 +410,7 @@ export function AIAssistantPage() {
               onChange={(e) => setVariations(e.target.value)}
             />
             <Input
-              label="Audience"
+              label="Listeners / Audience"
               placeholder="Commuters"
               value={audience}
               onChange={(e) => setAudience(e.target.value)}
@@ -418,7 +418,7 @@ export function AIAssistantPage() {
           </div>
 
           <Input
-            label="Must-Preserve Brands / Names"
+            label="Names / Brands to Keep Exact"
             placeholder="e.g. Kochi Metro, Lulu Mall, 98.3 FM"
             value={preservePhrases}
             onChange={(e) => setPreservePhrases(e.target.value)}
@@ -433,7 +433,7 @@ export function AIAssistantPage() {
               onChange={(e) => setKeyPoints(e.target.value)}
             />
             <Textarea
-              label="Verified Reference Material (Optional)"
+              label="Source Notes / Facts (Optional)"
               rows={3}
               placeholder="Paste official press note, weather/traffic notice, or facts..."
               value={referenceMaterial}
