@@ -76,6 +76,8 @@ export function ScriptsPage() {
   const [topic, setTopic] = useState("");
   const [targetDuration, setTargetDuration] = useState("");
   const [content, setContent] = useState("");
+  const [seriesPartCount, setSeriesPartCount] = useState(1);
+  const [partTexts, setPartTexts] = useState<string[]>(["", "", ""]);
 
   const [confirmAction, setConfirmAction] = useState<{
     mode: "archive" | "restore" | "delete";
@@ -83,6 +85,7 @@ export function ScriptsPage() {
   } | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
   const [quickVoiceScriptId, setQuickVoiceScriptId] = useState<string | null>(null);
+  const [batchVoiceScriptIds, setBatchVoiceScriptIds] = useState<string[]>([]);
   const [previewState, setPreviewState] = useState<{
     script: ScriptSummaryOut;
     audio: ScriptLatestAudioOut;
@@ -199,32 +202,49 @@ export function ScriptsPage() {
     mutationFn: async (nextStep: "draft" | "submit" | "voice") => {
       if (!stationId) throw new Error("No active station");
       const parsedTarget = targetDuration.trim() ? Number(targetDuration) : null;
-      const created = await apiFetch<ScriptDetailOut>(`/stations/${stationId}/scripts`, {
-        method: "POST",
-        body: JSON.stringify({
-          title: title.trim(),
-          language,
-          content_type: contentType,
-          source_type: sourceType,
-          topic: topic.trim() || null,
-          target_duration_seconds: parsedTarget && parsedTarget >= 5 ? parsedTarget : null,
-          content: normalizeScriptText(content),
-        }),
-      });
-      if (nextStep === "submit") {
-        return apiFetch<ScriptDetailOut>(`/stations/${stationId}/scripts/${created.id}/submit`, {
+      const items =
+        seriesPartCount > 1
+          ? Array.from({ length: seriesPartCount }, (_, idx) => ({
+              title: `${title.trim()} — Part ${idx + 1}/${seriesPartCount}`,
+              content: normalizeScriptText(partTexts[idx] ?? ""),
+            }))
+          : [{ title: title.trim(), content: normalizeScriptText(content) }];
+
+      const savedList: ScriptDetailOut[] = [];
+      for (const item of items) {
+        let created = await apiFetch<ScriptDetailOut>(`/stations/${stationId}/scripts`, {
           method: "POST",
-          body: JSON.stringify({ note: null }),
+          body: JSON.stringify({
+            title: item.title,
+            language,
+            content_type: contentType,
+            source_type: sourceType,
+            topic: topic.trim() || null,
+            target_duration_seconds: parsedTarget && parsedTarget >= 5 ? parsedTarget : null,
+            content: item.content,
+          }),
         });
+        if (nextStep === "submit") {
+          created = await apiFetch<ScriptDetailOut>(
+            `/stations/${stationId}/scripts/${created.id}/submit`,
+            {
+              method: "POST",
+              body: JSON.stringify({ note: null }),
+            }
+          );
+        }
+        savedList.push(created);
       }
-      return created;
+      return savedList;
     },
-    onSuccess: async (created, nextStep) => {
+    onSuccess: async (createdList, nextStep) => {
       setCreateOpen(false);
       setTitle("");
       setTopic("");
       setTargetDuration("");
       setContent("");
+      setSeriesPartCount(1);
+      setPartTexts(["", "", ""]);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["scripts", stationId] }),
         queryClient.invalidateQueries({ queryKey: ["review-queue", stationId] }),
@@ -232,14 +252,35 @@ export function ScriptsPage() {
         queryClient.invalidateQueries({ queryKey: ["station-analytics", stationId] }),
       ]);
       if (nextStep === "voice") {
-        toast({
-          title: "Script saved! Choose voice",
-          description: `${created.title} (Rev v1) ready for synthesis.`,
-          variant: "success",
-        });
-        setQuickVoiceScriptId(created.id);
+        if (createdList.length > 1) {
+          toast({
+            title: `Saved ${createdList.length} continuous scripts`,
+            description: `Choose voice to generate ${createdList.length} separate audios.`,
+            variant: "success",
+          });
+          setBatchVoiceScriptIds(createdList.map((s) => s.id));
+        } else if (createdList[0]) {
+          toast({
+            title: "Script saved! Choose voice",
+            description: `${createdList[0].title} (Rev v1) ready for synthesis.`,
+            variant: "success",
+          });
+          setQuickVoiceScriptId(createdList[0].id);
+        }
         return;
       }
+      if (createdList.length > 1) {
+        toast({
+          title:
+            nextStep === "submit"
+              ? `Saved & submitted ${createdList.length} scripts`
+              : `Created ${createdList.length} continuous scripts`,
+          description: "All parts added to your Script Library.",
+          variant: "success",
+        });
+        return;
+      }
+      const created = createdList[0];
       toast({
         title: nextStep === "submit" ? "Script saved & submitted" : "Script created",
         description: `${created.title} (Rev v1) saved.`,
@@ -424,7 +465,14 @@ export function ScriptsPage() {
     },
   });
 
-  const liveEstSeconds = estimateReadingDurationSeconds(content, language);
+  const activeSeriesTexts =
+    seriesPartCount > 1 ? partTexts.slice(0, seriesPartCount) : [content];
+  const hasAllRequiredText =
+    Boolean(title.trim()) && activeSeriesTexts.every((txt) => Boolean(txt.trim()));
+  const liveEstSeconds = activeSeriesTexts.reduce(
+    (sum, txt) => sum + estimateReadingDurationSeconds(txt, language),
+    0
+  );
 
   return (
     <div className="mx-auto max-w-6xl space-y-4">
@@ -800,28 +848,28 @@ export function ScriptsPage() {
               <Button
                 variant="secondary"
                 loading={createMutation.isPending && createMutation.variables === "draft"}
-                disabled={!title.trim() || !content.trim()}
+                disabled={!hasAllRequiredText}
                 onClick={() => createMutation.mutate("draft")}
               >
-                Save Script
+                {seriesPartCount > 1 ? `Save ${seriesPartCount} Scripts` : "Save Script"}
               </Button>
               {canQuickVoiceCreate ? (
                 <Button
                   loading={createMutation.isPending && createMutation.variables === "voice"}
-                  disabled={!title.trim() || !content.trim()}
+                  disabled={!hasAllRequiredText}
                   leftIcon={<AudioLines className="h-3.5 w-3.5" />}
                   onClick={() => createMutation.mutate("voice")}
                 >
-                  Save & Voice
+                  {seriesPartCount > 1 ? `Save & ${seriesPartCount} Audios` : "Save & Voice"}
                 </Button>
               ) : (
                 <Button
                   loading={createMutation.isPending && createMutation.variables === "submit"}
-                  disabled={!title.trim() || !content.trim()}
+                  disabled={!hasAllRequiredText}
                   leftIcon={<Send className="h-3.5 w-3.5" />}
                   onClick={() => createMutation.mutate("submit")}
                 >
-                  Save & Submit
+                  {seriesPartCount > 1 ? `Save & Submit ${seriesPartCount}` : "Save & Submit"}
                 </Button>
               )}
             </div>
@@ -879,7 +927,7 @@ export function ScriptsPage() {
             />
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-3">
             <Input
               label="Topic / Context (Optional)"
               placeholder="Morning commute update for Kochi"
@@ -887,7 +935,7 @@ export function ScriptsPage() {
               onChange={(e) => setTopic(e.target.value)}
             />
             <Input
-              label="Target Duration in Seconds (Optional)"
+              label="Target Seconds (Per Part)"
               type="number"
               min={5}
               max={7200}
@@ -895,15 +943,77 @@ export function ScriptsPage() {
               value={targetDuration}
               onChange={(e) => setTargetDuration(e.target.value)}
             />
+            <Dropdown
+              label="Script Parts"
+              value={String(seriesPartCount)}
+              onChange={(val) => {
+                const n = Number(val) || 1;
+                setSeriesPartCount(n);
+                if (n > 1) {
+                  setPartTexts((prev) => {
+                    const next = Array.from({ length: n }, (_, i) => prev[i] ?? "");
+                    if (!next[0] && content.trim()) next[0] = content;
+                    return next;
+                  });
+                }
+              }}
+              options={[
+                { value: "1", label: "Single Script (1)" },
+                { value: "2", label: "2 Continuous Parts" },
+                { value: "3", label: "3 Continuous Parts" },
+                { value: "4", label: "4 Continuous Parts" },
+                { value: "5", label: "5 Continuous Parts" },
+              ]}
+            />
           </div>
 
-          <Textarea
-            label="Script Text (Malayalam / Tamil / English)"
-            rows={6}
-            placeholder="Write or paste the radio script here..."
-            value={content}
-            onChange={(e) => setContent(e.target.value)}
-          />
+          {seriesPartCount === 1 ? (
+            <Textarea
+              label="Script Text (Malayalam / Tamil / English)"
+              rows={6}
+              placeholder="Write or paste the radio script here..."
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+            />
+          ) : (
+            <div className="max-h-72 space-y-3 overflow-y-auto pr-1">
+              {Array.from({ length: seriesPartCount }, (_, idx) => {
+                const partText = partTexts[idx] ?? "";
+                const partSec = estimateReadingDurationSeconds(partText, language);
+                return (
+                  <div
+                    key={idx}
+                    className="space-y-1.5 rounded-xl border border-white/[0.07] bg-[#16181D] p-3"
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-zinc-200">
+                        Part {idx + 1} of {seriesPartCount}
+                      </span>
+                      <span className="font-mono text-[11px] text-orange-300">
+                        {formatDuration(partSec)}
+                      </span>
+                    </div>
+                    <Textarea
+                      rows={3}
+                      placeholder={
+                        idx === 0
+                          ? "Part 1 opening & hook..."
+                          : idx === seriesPartCount - 1
+                            ? `Part ${idx + 1} continuation & wrap-up...`
+                            : `Part ${idx + 1} continuation from Part ${idx}...`
+                      }
+                      value={partText}
+                      onChange={(e) => {
+                        const next = [...partTexts];
+                        next[idx] = e.target.value;
+                        setPartTexts(next);
+                      }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </Modal>
 
@@ -952,9 +1062,13 @@ export function ScriptsPage() {
       })()}
 
       <VoiceSynthesisModal
-        open={Boolean(quickVoiceScriptId)}
-        onClose={() => setQuickVoiceScriptId(null)}
+        open={Boolean(quickVoiceScriptId) || batchVoiceScriptIds.length > 0}
+        onClose={() => {
+          setQuickVoiceScriptId(null);
+          setBatchVoiceScriptIds([]);
+        }}
         initialScriptId={quickVoiceScriptId ?? ""}
+        initialScriptIds={batchVoiceScriptIds.length > 0 ? batchVoiceScriptIds : undefined}
       />
 
       {/* Generated Audio Preview Modal */}

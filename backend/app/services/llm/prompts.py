@@ -33,16 +33,31 @@ def build_generation_prompts(req: ScriptGenerationInput) -> tuple[str, str]:
         "3. Return ONLY valid JSON matching: {\"drafts\": [\"<script 1>\", ...]} with no markdown fences."
     )
 
+    is_continuous = req.generation_mode == "continuous" and req.variations > 1
+    count_label = (
+        f"Number of Sequential Continuation Parts to Return: {req.variations}"
+        if is_continuous
+        else f"Number of Distinct Variations to Return: {req.variations}"
+    )
+
     parts = [
         f"Station: {req.station_name}",
         f"Program/Show: {req.program_name or 'General Broadcast'}",
         f"Language: {_language_label(req.language)}",
         f"Content Type: {req.content_type}",
         f"Topic: {req.topic}",
-        f"Target On-Air Duration: ~{req.target_duration_seconds} seconds",
+        f"Target On-Air Duration (per part): ~{req.target_duration_seconds} seconds",
         f"Presentation Tone/Style: {req.tone}",
-        f"Number of Distinct Variations to Return: {req.variations}",
+        count_label,
     ]
+    if is_continuous:
+        parts.append(
+            f"CONTINUOUS SERIES STRUCTURE ({req.variations} linked radio segments):\n"
+            f"- Output exactly {req.variations} sequential parts (Part 1 through Part {req.variations}) in chronological order, each meant to become its own audio clip.\n"
+            "- Part 1: Open the topic/show warmly and end with a natural forward bridge/tease leading into Part 2 (do NOT wrap up the whole topic).\n"
+            "- Middle parts (if any): Pick up smoothly right where the previous part paused without repeating the initial greeting, develop the next points, and bridge into the next part.\n"
+            f"- Part {req.variations}: Continue naturally from Part {req.variations - 1} and deliver a cohesive final wrap-up."
+        )
     if req.audience:
         parts.append(f"Target Audience: {req.audience}")
     if req.key_points:

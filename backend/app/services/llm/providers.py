@@ -40,7 +40,69 @@ class MockLLMProvider:
         points = f" {req.key_points.strip()}" if req.key_points else ""
 
         drafts: list[str] = []
-        for idx in range(req.variations):
+        is_continuous = req.generation_mode == "continuous" and req.variations > 1
+        total = req.variations
+        for idx in range(total):
+            part_num = idx + 1
+            if is_continuous:
+                if req.language == "ml":
+                    if part_num == 1:
+                        text = (
+                            f"നമസ്കാരം പ്രിയ ശ്രോതാക്കളെ! {req.station_name}-ലെ {show}-ലേക്ക് സ്വാഗതം. "
+                            f"ഇന്ന് നമ്മൾ സംസാരിക്കുന്നത് '{req.topic}'{preserve} എന്നതിനെക്കുറിച്ചാണ്. "
+                            f"ആദ്യ ഭാഗത്തിൽ പ്രധാന തുടക്കം പങ്കുവെയ്ക്കാം — കൂടുതൽ വിശദാംശങ്ങൾക്കായി ഭാഗം 2-ൽ തുടരാം!{points}"
+                        )
+                    elif part_num < total:
+                        text = (
+                            f"വീണ്ടും സ്വാഗതം, {show} തുടരുന്നു! "
+                            f"നമ്മൾ നേരത്തെ നിർത്തിയ '{req.topic}'{preserve} വിശേഷങ്ങളുടെ അടുത്ത ഭാഗത്തിലേക്ക് കടക്കാം.{points} "
+                            f"അടുത്ത പ്രധാന വിവരങ്ങൾക്കായി ഭാഗം {part_num + 1}-ലേക്ക് കടക്കാം — കേട്ടുകൊണ്ടിരിക്കൂ!"
+                        )
+                    else:
+                        text = (
+                            f"ഇതാ '{req.topic}'{preserve} പരമ്പരയുടെ അവസാന ഭാഗം! "
+                            f"ഇതുവരെ പറഞ്ഞ കാര്യങ്ങളുടെ ചുരുക്കവും പ്രധാന സന്ദേശവുമായാണ് നമ്മൾ ഈ സെഗ്മെന്റ് പൂർത്തിയാക്കുന്നത്.{points} "
+                            f"തുടർന്നും കേട്ടുകൊണ്ടിരിക്കൂ {req.station_name}!"
+                        )
+                elif req.language == "ta":
+                    if part_num == 1:
+                        text = (
+                            f"வணக்கம் நேயர்களே! {req.station_name}-இன் {show}-க்கு உங்களை வரவேற்கிறோம். "
+                            f"இன்று நாம் '{req.topic}'{preserve} பற்றி தொடர்ச்சியாகப் பேசப்போகிறோம். "
+                            f"முதல் பகுதியில் முக்கிய அறிமுகத்தைப் பார்க்கலாம் — அடுத்த பகுதி 2-இல் தொடரும்!{points}"
+                        )
+                    elif part_num < total:
+                        text = (
+                            f"மீண்டும் இணைந்ததற்கு நன்றி, {show} தொடர்கிறது! "
+                            f"முந்தைய பகுதியின் தொடர்ச்சியாக '{req.topic}'{preserve} குறித்த அடுத்த முக்கிய தகவல்களைப் பார்க்கலாம்.{points} "
+                            f"இன்னும் சில நொடிகளில் பகுதி {part_num + 1}-உடன் தொடரலாம்!"
+                        )
+                    else:
+                        text = (
+                            f"இதோ '{req.topic}'{preserve} தொடரின் நிறைவுப் பகுதி! "
+                            f"இதுவரை பகிர்ந்த தகவல்களின் முழுமையான தொகுப்புடன் இந்தப் பகுதியை நிறைவு செய்கிறோம்.{points} "
+                            f"தொடர்ந்து கேட்டுக்கொண்டே இருங்கள் {req.station_name}!"
+                        )
+                else:
+                    if part_num == 1:
+                        text = (
+                            f"Welcome to {show} on {req.station_name}! "
+                            f"Over the next {total} segments we're unpacking {req.topic}{preserve}. "
+                            f"Let's kick off Part 1 with the key setup — stick around, because Part 2 picks this right up!{points}"
+                        )
+                    elif part_num < total:
+                        text = (
+                            f"Welcome back to {show} — continuing right where we left off on {req.topic}{preserve}.{points} "
+                            f"Stay tuned as we head straight into Part {part_num + 1} next!"
+                        )
+                    else:
+                        text = (
+                            f"Wrapping up our {total}-part series on {req.topic}{preserve} right here on {req.station_name}.{points} "
+                            f"Thanks for staying with us through all {total} parts — keep it locked!"
+                        )
+                drafts.append(normalize_script_text(text))
+                continue
+
             if req.language == "ml":
                 opener = (
                     "നമസ്കാരം പ്രിയ ശ്രോതാക്കളെ!"
@@ -259,7 +321,7 @@ class AnthropicLLMProvider:
         }
         payload = {
             "model": self.model_name,
-            "max_tokens": 2048,
+            "max_tokens": 4096 if expected_count > 1 else 2048,
             "system": system_prompt,
             "messages": [{"role": "user", "content": user_prompt}],
         }

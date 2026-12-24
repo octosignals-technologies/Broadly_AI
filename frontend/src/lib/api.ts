@@ -189,10 +189,13 @@ export interface AIDraftOption {
   estimated_duration_seconds: number;
 }
 
+export type GenerationMode = "variations" | "continuous";
+
 export interface AIScriptGenerateResponse {
   is_draft: boolean;
   is_mock_fallback: boolean;
   requires_factual_verification: boolean;
+  generation_mode?: GenerationMode;
   drafts: AIDraftOption[];
 }
 

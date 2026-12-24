@@ -27,6 +27,7 @@ import {
   AIScriptGenerateResponse,
   apiFetch,
   ApiError,
+  GenerationMode,
   LANGUAGE_OPTIONS,
   SCRIPT_CONTENT_TYPE_OPTIONS,
   ScriptContentType,
@@ -50,6 +51,7 @@ export function AIAssistantPage() {
   // Modal state for structured brief form
   const [briefModalOpen, setBriefModalOpen] = useState(false);
   const [quickVoiceScriptId, setQuickVoiceScriptId] = useState<string | null>(null);
+  const [batchVoiceScriptIds, setBatchVoiceScriptIds] = useState<string[]>([]);
 
   // Prompt builder fields (inside modal)
   const [language, setLanguage] = useState<SupportedLanguage>(activeStation?.default_language ?? "ml");
@@ -62,12 +64,14 @@ export function AIAssistantPage() {
   const [preservePhrases, setPreservePhrases] = useState("");
   const [referenceMaterial, setReferenceMaterial] = useState("");
   const [variations, setVariations] = useState("2");
+  const [generationMode, setGenerationMode] = useState<GenerationMode>("variations");
 
   // Generated draft state
   const [genResult, setGenResult] = useState<AIScriptGenerateResponse | null>(null);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [editableTitle, setEditableTitle] = useState("");
   const [editableDraft, setEditableDraft] = useState("");
+  const [editableParts, setEditableParts] = useState<Array<{ title: string; content: string }>>([]);
 
   const providerQuery = useQuery({
     queryKey: ["ai-provider", stationId],
@@ -85,6 +89,7 @@ export function AIAssistantPage() {
     mutationFn: () => {
       if (!stationId) throw new Error("No active station");
       const dur = Math.min(600, Math.max(10, Number(targetDuration) || 30));
+      const count = Math.min(5, Math.max(1, Number(variations) || 1));
       return apiFetch<AIScriptGenerateResponse>(`/stations/${stationId}/ai/scripts/generate`, {
         method: "POST",
         body: JSON.stringify({
@@ -97,18 +102,33 @@ export function AIAssistantPage() {
           key_points: keyPoints.trim() || null,
           preserve_phrases: preservePhrases.trim() || null,
           reference_material: referenceMaterial.trim() || null,
-          variations: Number(variations) || 1,
+          variations: count,
+          generation_mode: count > 1 ? generationMode : "variations",
         }),
       });
     },
     onSuccess: (res) => {
+      const baseTitle = topic.trim().slice(0, 120);
       setGenResult(res);
       setSelectedIdx(0);
       setEditableDraft(res.drafts[0]?.content ?? "");
-      setEditableTitle(topic.trim().slice(0, 120));
+      setEditableTitle(baseTitle);
+      if (res.generation_mode === "continuous" && res.drafts.length > 1) {
+        setEditableParts(
+          res.drafts.map((d, idx) => ({
+            title: `${baseTitle} — Part ${idx + 1}/${res.drafts.length}`,
+            content: d.content,
+          }))
+        );
+      } else {
+        setEditableParts([]);
+      }
       setBriefModalOpen(false);
       toast({
-        title: `Generated ${res.drafts.length} AI draft${res.drafts.length > 1 ? "s" : ""}`,
+        title:
+          res.generation_mode === "continuous" && res.drafts.length > 1
+            ? `Generated ${res.drafts.length} continuous parts`
+            : `Generated ${res.drafts.length} AI draft${res.drafts.length > 1 ? "s" : ""}`,
         description: "Review and customize before saving to your Script Library.",
         variant: "success",
       });
@@ -122,51 +142,97 @@ export function AIAssistantPage() {
     },
   });
 
+  const isContinuousSeries =
+    genResult?.generation_mode === "continuous" && editableParts.length > 1;
+
   const saveDraftMutation = useMutation({
     mutationFn: async (nextStep: "draft" | "submit" | "voice") => {
       if (!stationId || !genResult) throw new Error("No draft to save");
       const dur = Math.min(600, Math.max(10, Number(targetDuration) || 30));
-      const created = await apiFetch<ScriptDetailOut>(`/stations/${stationId}/scripts`, {
-        method: "POST",
-        body: JSON.stringify({
-          title: editableTitle.trim() || topic.trim(),
-          language,
-          content_type: contentType,
-          topic: topic.trim(),
-          target_duration_seconds: dur,
-          content: normalizeScriptText(editableDraft),
-          source_type: "ai_draft",
-          ai_model_used: genResult.is_mock_fallback ? "local_template" : "ai_assistant",
-        }),
-      });
-      if (nextStep === "submit") {
-        return apiFetch<ScriptDetailOut>(`/stations/${stationId}/scripts/${created.id}/submit`, {
+      const itemsToSave = isContinuousSeries
+        ? editableParts.map((p, idx) => ({
+            title: p.title.trim() || `${topic.trim()} — Part ${idx + 1}/${editableParts.length}`,
+            content: normalizeScriptText(p.content),
+          }))
+        : [
+            {
+              title: editableTitle.trim() || topic.trim(),
+              content: normalizeScriptText(editableDraft),
+            },
+          ];
+
+      const savedList: ScriptDetailOut[] = [];
+      for (const item of itemsToSave) {
+        let created = await apiFetch<ScriptDetailOut>(`/stations/${stationId}/scripts`, {
           method: "POST",
-          body: JSON.stringify({ note: null }),
+          body: JSON.stringify({
+            title: item.title,
+            language,
+            content_type: contentType,
+            topic: topic.trim(),
+            target_duration_seconds: dur,
+            content: item.content,
+            source_type: "ai_draft",
+            ai_model_used: genResult.is_mock_fallback ? "local_template" : "ai_assistant",
+          }),
         });
+        if (nextStep === "submit") {
+          created = await apiFetch<ScriptDetailOut>(
+            `/stations/${stationId}/scripts/${created.id}/submit`,
+            {
+              method: "POST",
+              body: JSON.stringify({ note: null }),
+            }
+          );
+        }
+        savedList.push(created);
       }
-      return created;
+      return savedList;
     },
-    onSuccess: async (created, nextStep) => {
+    onSuccess: async (createdList, nextStep) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["scripts", stationId] }),
         queryClient.invalidateQueries({ queryKey: ["review-queue", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard-analytics", stationId] }),
+        queryClient.invalidateQueries({ queryKey: ["station-analytics", stationId] }),
       ]);
       if (nextStep === "voice") {
-        toast({
-          title: "Saved! Choose a voice to generate audio",
-          description: `"${created.title}" (Rev v1) is ready.`,
-          variant: "success",
-        });
-        setQuickVoiceScriptId(created.id);
+        if (createdList.length > 1) {
+          toast({
+            title: `Saved ${createdList.length} continuous scripts`,
+            description: `Choose one voice to generate ${createdList.length} separate audio clips.`,
+            variant: "success",
+          });
+          setBatchVoiceScriptIds(createdList.map((s) => s.id));
+        } else if (createdList[0]) {
+          toast({
+            title: "Saved! Choose a voice to generate audio",
+            description: `"${createdList[0].title}" (Rev v1) is ready.`,
+            variant: "success",
+          });
+          setQuickVoiceScriptId(createdList[0].id);
+        }
         return;
       }
+      if (createdList.length > 1) {
+        toast({
+          title:
+            nextStep === "submit"
+              ? `Saved & submitted ${createdList.length} continuous scripts`
+              : `Saved ${createdList.length} continuous scripts`,
+          description: "All parts added to your Script Library in sequence.",
+          variant: "success",
+        });
+        navigate("/scripts");
+        return;
+      }
+      const single = createdList[0];
       toast({
         title: nextStep === "submit" ? "Saved & submitted for review" : "AI draft saved to library",
-        description: `Opened "${created.title}" (Rev v1).`,
+        description: `Opened "${single.title}" (Rev v1).`,
         variant: "success",
       });
-      navigate(`/scripts/${created.id}`);
+      navigate(`/scripts/${single.id}`);
     },
     onError: (err) => {
       toast({
@@ -264,70 +330,146 @@ export function AIAssistantPage() {
                 : "Review and customize this draft to match your station voice before submitting for approval."}
             </Alert>
 
-            {genResult.drafts.length > 1 && (
-              <div className="flex flex-wrap gap-2">
-                {genResult.drafts.map((d, idx) => (
-                  <Button
-                    key={d.index}
-                    size="sm"
-                    variant={selectedIdx === idx ? "primary" : "secondary"}
-                    onClick={() => {
-                      setSelectedIdx(idx);
-                      setEditableDraft(d.content);
-                    }}
-                  >
-                    Variation {d.index} ({formatDuration(d.estimated_duration_seconds)})
-                  </Button>
-                ))}
+            {isContinuousSeries ? (
+              <div className="space-y-4">
+                {editableParts.map((part, idx) => {
+                  const partSec = estimateReadingDurationSeconds(part.content, language);
+                  return (
+                    <div
+                      key={idx}
+                      className="space-y-3 rounded-xl border border-white/[0.08] bg-[#16181D] p-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Badge variant="brand">
+                            Part {idx + 1} of {editableParts.length}
+                          </Badge>
+                          <span className="text-xs text-zinc-400">
+                            {idx === 0
+                              ? "Opening & Hook"
+                              : idx === editableParts.length - 1
+                                ? "Final Continuation & Wrap-Up"
+                                : "Middle Continuation"}
+                          </span>
+                        </div>
+                        <span className="inline-flex items-center gap-1 rounded-md bg-orange-500/15 px-2 py-0.5 font-mono text-[11px] text-orange-300">
+                          <Clock className="h-3 w-3" />
+                          {formatDuration(partSec)}
+                        </span>
+                      </div>
+
+                      <Input
+                        label={`Part ${idx + 1} Script Title`}
+                        value={part.title}
+                        onChange={(e) => {
+                          const next = [...editableParts];
+                          next[idx] = { ...next[idx], title: e.target.value };
+                          setEditableParts(next);
+                        }}
+                      />
+                      <Textarea
+                        label={`Part ${idx + 1} Text`}
+                        rows={5}
+                        className="text-[14px] leading-relaxed"
+                        value={part.content}
+                        onChange={(e) => {
+                          const next = [...editableParts];
+                          next[idx] = { ...next[idx], content: e.target.value };
+                          setEditableParts(next);
+                        }}
+                      />
+                    </div>
+                  );
+                })}
               </div>
+            ) : (
+              <>
+                {genResult.drafts.length > 1 && (
+                  <div className="flex flex-wrap gap-2">
+                    {genResult.drafts.map((d, idx) => (
+                      <Button
+                        key={d.index}
+                        size="sm"
+                        variant={selectedIdx === idx ? "primary" : "secondary"}
+                        onClick={() => {
+                          setSelectedIdx(idx);
+                          setEditableDraft(d.content);
+                        }}
+                      >
+                        Variation {d.index} ({formatDuration(d.estimated_duration_seconds)})
+                      </Button>
+                    ))}
+                  </div>
+                )}
+
+                <Input
+                  label="Script Title"
+                  value={editableTitle}
+                  onChange={(e) => setEditableTitle(e.target.value)}
+                />
+
+                <Textarea
+                  label="Editable Script Draft"
+                  rows={12}
+                  className="text-[15px] leading-relaxed"
+                  value={editableDraft}
+                  onChange={(e) => setEditableDraft(e.target.value)}
+                />
+              </>
             )}
-
-            <Input
-              label="Script Title"
-              value={editableTitle}
-              onChange={(e) => setEditableTitle(e.target.value)}
-            />
-
-            <Textarea
-              label="Editable Script Draft"
-              rows={12}
-              className="text-[15px] leading-relaxed"
-              value={editableDraft}
-              onChange={(e) => setEditableDraft(e.target.value)}
-            />
           </CardContent>
 
           <CardFooter className="flex-wrap justify-between gap-2">
             <span className="text-[11px] text-zinc-500">
-              AI-generated content stays labeled as a draft for RJ review.
+              {isContinuousSeries
+                ? `Saves ${editableParts.length} separate scripts so you can generate ${editableParts.length} continuous audio clips.`
+                : "AI-generated content stays labeled as a draft for RJ review."}
             </span>
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 variant="secondary"
                 loading={saveDraftMutation.isPending && saveDraftMutation.variables === "draft"}
-                disabled={!editableDraft.trim()}
+                disabled={
+                  isContinuousSeries
+                    ? editableParts.some((p) => !p.content.trim())
+                    : !editableDraft.trim()
+                }
                 leftIcon={<Save className="h-3.5 w-3.5" />}
                 onClick={() => saveDraftMutation.mutate("draft")}
               >
-                Save as Draft
+                {isContinuousSeries
+                  ? `Save All ${editableParts.length} Scripts`
+                  : "Save as Draft"}
               </Button>
               {canQuickVoice ? (
                 <Button
                   loading={saveDraftMutation.isPending && saveDraftMutation.variables === "voice"}
-                  disabled={!editableDraft.trim()}
+                  disabled={
+                    isContinuousSeries
+                      ? editableParts.some((p) => !p.content.trim())
+                      : !editableDraft.trim()
+                  }
                   leftIcon={<Mic className="h-3.5 w-3.5" />}
                   onClick={() => saveDraftMutation.mutate("voice")}
                 >
-                  Save & Generate Voice
+                  {isContinuousSeries
+                    ? `Save & Create ${editableParts.length} Audios`
+                    : "Save & Generate Voice"}
                 </Button>
               ) : (
                 <Button
                   loading={saveDraftMutation.isPending && saveDraftMutation.variables === "submit"}
-                  disabled={!editableDraft.trim()}
+                  disabled={
+                    isContinuousSeries
+                      ? editableParts.some((p) => !p.content.trim())
+                      : !editableDraft.trim()
+                  }
                   leftIcon={<Send className="h-3.5 w-3.5" />}
                   onClick={() => saveDraftMutation.mutate("submit")}
                 >
-                  Save & Submit for Review
+                  {isContinuousSeries
+                    ? `Save & Submit All ${editableParts.length}`
+                    : "Save & Submit for Review"}
                 </Button>
               )}
             </div>
@@ -392,22 +534,56 @@ export function AIAssistantPage() {
             />
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Dropdown
+              label="Output Mode"
+              value={generationMode}
+              onChange={(v) => {
+                const mode = v as GenerationMode;
+                setGenerationMode(mode);
+                if (mode === "continuous" && Number(variations) < 2) {
+                  setVariations("3");
+                }
+              }}
+              options={[
+                {
+                  value: "variations",
+                  label: "Alternative Drafts",
+                  description: "Independent options for 1 single script",
+                },
+                {
+                  value: "continuous",
+                  label: "Continuous Series (Multi-Part)",
+                  description: "Linked Part 1 → Part 2 → Part 3 scripts & audios",
+                },
+              ]}
+            />
             <Input
-              label="Target Length (sec)"
+              label={
+                generationMode === "continuous"
+                  ? "Number of Continuous Parts (1–5)"
+                  : "Draft Options (1–5)"
+              }
+              type="number"
+              min={1}
+              max={5}
+              value={variations}
+              onChange={(e) => setVariations(e.target.value)}
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Input
+              label={
+                generationMode === "continuous"
+                  ? "Target Length per Part (sec)"
+                  : "Target Length (sec)"
+              }
               type="number"
               min={10}
               max={600}
               value={targetDuration}
               onChange={(e) => setTargetDuration(e.target.value)}
-            />
-            <Input
-              label="Draft Options"
-              type="number"
-              min={1}
-              max={3}
-              value={variations}
-              onChange={(e) => setVariations(e.target.value)}
             />
             <Input
               label="Listeners / Audience"
@@ -443,9 +619,13 @@ export function AIAssistantPage() {
         </div>
       </Modal>
       <VoiceSynthesisModal
-        open={Boolean(quickVoiceScriptId)}
-        onClose={() => setQuickVoiceScriptId(null)}
+        open={Boolean(quickVoiceScriptId) || batchVoiceScriptIds.length > 0}
+        onClose={() => {
+          setQuickVoiceScriptId(null);
+          setBatchVoiceScriptIds([]);
+        }}
         initialScriptId={quickVoiceScriptId ?? ""}
+        initialScriptIds={batchVoiceScriptIds.length > 0 ? batchVoiceScriptIds : undefined}
       />
     </div>
   );

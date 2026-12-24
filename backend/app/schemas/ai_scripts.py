@@ -24,7 +24,8 @@ class AIScriptGenerateRequest(BaseModel):
     key_points: str | None = Field(default=None, max_length=2000)
     preserve_phrases: str | None = Field(default=None, max_length=600)
     reference_material: str | None = Field(default=None, max_length=4000)
-    variations: int = Field(default=1, ge=1, le=3)
+    variations: int = Field(default=1, ge=1, le=5)
+    generation_mode: Literal["variations", "continuous"] = "variations"
 
 
 class AIDraftOption(BaseModel):
@@ -37,6 +38,7 @@ class AIScriptGenerateResponse(BaseModel):
     is_draft: bool = True
     is_mock_fallback: bool = False
     requires_factual_verification: bool
+    generation_mode: Literal["variations", "continuous"] = "variations"
     drafts: list[AIDraftOption]
 
 

@@ -105,3 +105,28 @@ def test_ai_script_responses_omit_internal_provider_and_model_fields() -> None:
     ).model_dump()
     assert "model" not in tr
     assert "provider" not in tr
+
+
+@pytest.mark.asyncio
+async def test_mock_llm_generates_continuous_multi_part_series() -> None:
+    from app.services.llm.prompts import build_generation_prompts
+
+    req = ScriptGenerationInput(
+        station_name="Kochi FM 98.3",
+        program_name="Morning Drive",
+        language="ml",
+        content_type="rj_link",
+        topic="Kochi Metro Expansion",
+        target_duration_seconds=30,
+        tone="warm_conversational",
+        variations=3,
+        generation_mode="continuous",
+    )
+    _, user_prompt = build_generation_prompts(req)
+    assert "CONTINUOUS SERIES STRUCTURE (3 linked radio segments)" in user_prompt
+
+    res = await MockLLMProvider().generate_scripts(req)
+    assert len(res.drafts) == 3
+    assert "ഭാഗം 2" in res.drafts[0]
+    assert "ഭാഗം 3" in res.drafts[1]
+    assert "അവസാന ഭാഗം" in res.drafts[2]

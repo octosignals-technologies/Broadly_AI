@@ -16,6 +16,7 @@ class ScriptGenerationInput:
     preserve_phrases: str | None = None
     reference_material: str | None = None
     variations: int = 1
+    generation_mode: str = "variations"  # "variations" | "continuous"
 
 
 @dataclass(frozen=True)

@@ -95,6 +95,7 @@ async def generate_ai_script_drafts(
         preserve_phrases=payload.preserve_phrases,
         reference_material=payload.reference_material,
         variations=payload.variations,
+        generation_mode=payload.generation_mode,
     )
 
     try:
@@ -153,6 +154,7 @@ async def generate_ai_script_drafts(
                 "model": result.model,
                 "language": payload.language.value,
                 "variations": len(draft_options),
+                "generation_mode": payload.generation_mode,
             },
         )
     )
@@ -162,6 +164,7 @@ async def generate_ai_script_drafts(
         is_draft=True,
         is_mock_fallback=(result.provider == "mock"),
         requires_factual_verification=(payload.content_type in FACT_SENSITIVE_TYPES),
+        generation_mode=payload.generation_mode,
         drafts=draft_options,
     )
 
