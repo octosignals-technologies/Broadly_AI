@@ -39,14 +39,12 @@ import {
   ApiError,
   AudioAssetOut,
   LANGUAGE_OPTIONS,
-  RevisionSourceType,
   SCRIPT_CONTENT_TYPE_OPTIONS,
   ScriptContentType,
   ScriptDetailOut,
   ScriptLatestAudioOut,
   ScriptStatus,
   ScriptSummaryOut,
-  ScriptTemplateOut,
   StationOut,
   SupportedLanguage,
 } from "@/lib/api";
@@ -72,9 +70,7 @@ export function ScriptsPage() {
   const [title, setTitle] = useState("");
   const [language, setLanguage] = useState<SupportedLanguage>(activeStation?.default_language ?? "ml");
   const [contentType, setContentType] = useState<ScriptContentType>("rj_link");
-  const [sourceType, setSourceType] = useState<RevisionSourceType>("manual");
   const [topic, setTopic] = useState("");
-  const [targetDuration, setTargetDuration] = useState("");
   const [content, setContent] = useState("");
   const [seriesPartCount, setSeriesPartCount] = useState(1);
   const [partTexts, setPartTexts] = useState<string[]>(["", "", ""]);
@@ -83,7 +79,6 @@ export function ScriptsPage() {
     mode: "archive" | "restore" | "delete";
     script: ScriptSummaryOut;
   } | null>(null);
-  const [selectedTemplateId, setSelectedTemplateId] = useState("");
   const [quickVoiceScriptId, setQuickVoiceScriptId] = useState<string | null>(null);
   const [batchVoiceScriptIds, setBatchVoiceScriptIds] = useState<string[]>([]);
   const [previewState, setPreviewState] = useState<{
@@ -158,23 +153,6 @@ export function ScriptsPage() {
     enabled: Boolean(stationId),
   });
 
-  const templatesQuery = useQuery({
-    queryKey: ["script-templates", stationId],
-    queryFn: () => apiFetch<ScriptTemplateOut[]>(`/stations/${stationId}/templates`),
-    enabled: Boolean(stationId && createOpen),
-  });
-
-  const applyTemplate = (tplId: string) => {
-    setSelectedTemplateId(tplId);
-    const tpl = (templatesQuery.data ?? []).find((t) => t.id === tplId);
-    if (!tpl) return;
-    setLanguage(tpl.language);
-    setContentType(tpl.content_type);
-    setTargetDuration(String(tpl.default_duration_seconds));
-    if (tpl.topic_hint) setTopic(tpl.topic_hint);
-    setContent(tpl.template_text);
-  };
-
   const isArchivedView = showArchived || statusFilter === "archived";
 
   const scriptsQuery = useQuery({
@@ -201,7 +179,6 @@ export function ScriptsPage() {
   const createMutation = useMutation({
     mutationFn: async (nextStep: "draft" | "submit" | "voice") => {
       if (!stationId) throw new Error("No active station");
-      const parsedTarget = targetDuration.trim() ? Number(targetDuration) : null;
       const items =
         seriesPartCount > 1
           ? Array.from({ length: seriesPartCount }, (_, idx) => ({
@@ -218,9 +195,8 @@ export function ScriptsPage() {
             title: item.title,
             language,
             content_type: contentType,
-            source_type: sourceType,
+            source_type: "manual",
             topic: topic.trim() || null,
-            target_duration_seconds: parsedTarget && parsedTarget >= 5 ? parsedTarget : null,
             content: item.content,
           }),
         });
@@ -241,7 +217,6 @@ export function ScriptsPage() {
       setCreateOpen(false);
       setTitle("");
       setTopic("");
-      setTargetDuration("");
       setContent("");
       setSeriesPartCount(1);
       setPartTexts(["", "", ""]);
@@ -877,20 +852,6 @@ export function ScriptsPage() {
         }
       >
         <div className="space-y-4">
-          {(templatesQuery.data ?? []).length > 0 && (
-            <Dropdown
-              label="Load from Station Template (Optional)"
-              clearable
-              placeholder="Start blank or pick a template..."
-              value={selectedTemplateId}
-              onChange={applyTemplate}
-              options={(templatesQuery.data ?? []).map((t) => ({
-                value: t.id,
-                label: t.name,
-                badge: t.language.toUpperCase(),
-              }))}
-            />
-          )}
           <Input
             label="Script Title"
             placeholder="മോർണിംഗ് ഡ്രൈവ് — ട്രാഫിക് അപ്ഡേറ്റ്"
@@ -917,33 +878,6 @@ export function ScriptsPage() {
               options={SCRIPT_CONTENT_TYPE_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
             />
             <Dropdown
-              label="Input Method"
-              value={sourceType}
-              onChange={(val) => setSourceType(val as RevisionSourceType)}
-              options={[
-                { value: "manual", label: "Written Manually" },
-                { value: "pasted", label: "Pasted Existing Script" },
-              ]}
-            />
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Input
-              label="Topic / Context (Optional)"
-              placeholder="Morning commute update for Kochi"
-              value={topic}
-              onChange={(e) => setTopic(e.target.value)}
-            />
-            <Input
-              label="Target Seconds (Per Part)"
-              type="number"
-              min={5}
-              max={7200}
-              placeholder="e.g. 30"
-              value={targetDuration}
-              onChange={(e) => setTargetDuration(e.target.value)}
-            />
-            <Dropdown
               label="Script Parts"
               value={String(seriesPartCount)}
               onChange={(val) => {
@@ -966,6 +900,13 @@ export function ScriptsPage() {
               ]}
             />
           </div>
+
+          <Input
+            label="Topic / Context (Optional)"
+            placeholder="Morning commute update for Kochi"
+            value={topic}
+            onChange={(e) => setTopic(e.target.value)}
+          />
 
           {seriesPartCount === 1 ? (
             <Textarea

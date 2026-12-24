@@ -32,7 +32,12 @@ async def resolve_tts_provider_from_db(db: AsyncSession, provider_key: str) -> T
     )
     cfg = res.scalar_one_or_none()
     api_key = decrypt_secret(cfg.encrypted_api_key) if cfg else ""
-    if provider_key == "lares" and not api_key and settings.LARES_API_KEY.strip():
+    if (
+        provider_key == "lares"
+        and not api_key
+        and settings.LARES_API_KEY.strip()
+        and (cfg is None or cfg.is_enabled)
+    ):
         api_key = settings.LARES_API_KEY.strip()
         base_url = cfg.base_url if cfg and cfg.base_url else settings.LARES_BASE_URL
         return LaresTTSProvider(api_key=api_key, base_url=base_url)

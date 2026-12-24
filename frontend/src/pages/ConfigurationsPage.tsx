@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Navigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus, Search, Settings, ShieldAlert, UserPlus } from "lucide-react";
+import { Pencil, Play, Plus, RefreshCw, Search, Settings, ShieldAlert, Square, UserPlus } from "lucide-react";
 import {
   Alert,
   Badge,
@@ -29,7 +29,8 @@ import {
   StationOut,
   SupportedLanguage,
 } from "@/lib/api";
-import { getLanguageLabel } from "@/lib/scriptFormat";
+import { getLanguageLabel, getTtsProviderLabel } from "@/lib/scriptFormat";
+import { useVoiceSamplePlayer } from "@/lib/useVoiceSamplePlayer";
 
 type ConfigSection = "providers" | "voices" | "users" | "stations";
 
@@ -67,8 +68,15 @@ export function ConfigurationsPage() {
       : null;
 
   const [voiceSearch, setVoiceSearch] = useState("");
+  const [voiceProviderFilter, setVoiceProviderFilter] = useState("");
   const [voiceLangFilter, setVoiceLangFilter] = useState("");
   const [userSearch, setUserSearch] = useState("");
+
+  const {
+    loadingKey: sampleLoadingKey,
+    playingKey: samplePlayingKey,
+    toggleSample,
+  } = useVoiceSamplePlayer();
 
   // Provider edit modal
   const [editProvider, setEditProvider] = useState<ProviderConfigOut | null>(null);
@@ -144,14 +152,32 @@ export function ConfigurationsPage() {
     enabled: activeSection === "voices",
   });
 
-  const filteredVoices = useMemo(() => {
+  const voiceProviderOptions = useMemo(() => {
+    const keys = Array.from(new Set((voicesAdminQuery.data ?? []).map((v) => v.provider_key)));
+    return keys.sort().map((key) => ({
+      value: key,
+      label: getTtsProviderLabel(key),
+    }));
+  }, [voicesAdminQuery.data]);
+
+    const filteredVoices = useMemo(() => {
     const q = voiceSearch.trim().toLowerCase();
     return (voicesAdminQuery.data ?? []).filter((v) => {
-      if (voiceLangFilter && v.language !== voiceLangFilter) return false;
+      if (voiceProviderFilter && v.provider_key !== voiceProviderFilter) return false;
+      if (voiceLangFilter) {
+        const extraLangs = Array.isArray((v.capabilities as Record<string, unknown>)?.languages)
+          ? ((v.capabilities as Record<string, unknown>).languages as string[])
+          : [];
+        const matchesLang =
+          v.language === voiceLangFilter ||
+          extraLangs.includes(voiceLangFilter) ||
+          v.provider_key === "elevenlabs";
+        if (!matchesLang) return false;
+      }
       if (!q) return true;
       return `${v.display_name} ${v.provider_key} ${v.voice_code}`.toLowerCase().includes(q);
     });
-  }, [voicesAdminQuery.data, voiceSearch, voiceLangFilter]);
+  }, [voicesAdminQuery.data, voiceSearch, voiceProviderFilter, voiceLangFilter]);
 
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
@@ -285,13 +311,45 @@ export function ConfigurationsPage() {
       });
       setEditProvider(null);
       setApiKeyInput("");
-      await queryClient.invalidateQueries({ queryKey: ["admin-providers"] });
-      await queryClient.invalidateQueries({ queryKey: ["ai-provider"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["admin-providers"] }),
+        queryClient.invalidateQueries({ queryKey: ["ai-provider"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin-voices"] }),
+        queryClient.invalidateQueries({ queryKey: ["voice-catalog"] }),
+      ]);
     },
     onError: (err) => {
       toast({
         title: "Failed to save provider config",
         description: err instanceof ApiError ? err.message : "Unexpected error",
+        variant: "error",
+      });
+    },
+  });
+
+  const syncElevenLabsMutation = useMutation({
+    mutationFn: () =>
+      apiFetch<{ added: number }>("/admin/providers/elevenlabs/sync-voices", {
+        method: "POST",
+      }),
+    onSuccess: async (res) => {
+      toast({
+        title: "ElevenLabs voices synced",
+        description:
+          res.added > 0
+            ? `Added ${res.added} new voice${res.added > 1 ? "s" : ""} to Voice Catalog.`
+            : "All ElevenLabs account voices are already in Voice Catalog.",
+        variant: "success",
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["admin-voices"] }),
+        queryClient.invalidateQueries({ queryKey: ["voice-catalog"] }),
+      ]);
+    },
+    onError: (err) => {
+      toast({
+        title: "Sync failed",
+        description: err instanceof ApiError ? err.message : "Could not sync ElevenLabs voices",
         variant: "error",
       });
     },
@@ -530,20 +588,33 @@ export function ConfigurationsPage() {
                   header: "Action",
                   align: "right",
                   render: (p) => (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => {
-                        setEditProvider(p);
-                        setModelName(p.model_name);
-                        setBaseUrl(p.base_url ?? "");
-                        setApiKeyInput("");
-                        setIsEnabled(p.is_enabled);
-                        setIsDefault(p.is_default);
-                      }}
-                    >
-                      Configure
-                    </Button>
+                    <div className="inline-flex items-center gap-1.5">
+                      {p.provider_key === "elevenlabs" && p.has_api_key && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          leftIcon={<RefreshCw className="h-3 w-3" />}
+                          loading={syncElevenLabsMutation.isPending}
+                          onClick={() => syncElevenLabsMutation.mutate()}
+                        >
+                          Sync Voices
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          setEditProvider(p);
+                          setModelName(p.model_name);
+                          setBaseUrl(p.base_url ?? "");
+                          setApiKeyInput("");
+                          setIsEnabled(p.is_enabled);
+                          setIsDefault(p.is_default);
+                        }}
+                      >
+                        Configure
+                      </Button>
+                    </div>
                   ),
                 },
               ]}
@@ -557,7 +628,7 @@ export function ConfigurationsPage() {
         <div className="space-y-3">
           <Card>
             <CardContent className="grid gap-3 p-3 sm:grid-cols-12">
-              <div className="sm:col-span-8">
+              <div className="sm:col-span-6">
                 <Input
                   placeholder="Search voice name, provider, or voice ID..."
                   value={voiceSearch}
@@ -565,7 +636,16 @@ export function ConfigurationsPage() {
                   leftAddon={<Search className="h-3.5 w-3.5" />}
                 />
               </div>
-              <div className="sm:col-span-4">
+              <div className="sm:col-span-3">
+                <Dropdown
+                  clearable
+                  placeholder="All providers"
+                  value={voiceProviderFilter}
+                  onChange={setVoiceProviderFilter}
+                  options={voiceProviderOptions}
+                />
+              </div>
+              <div className="sm:col-span-3">
                 <Dropdown
                   clearable
                   placeholder="All languages"
@@ -612,7 +692,14 @@ export function ConfigurationsPage() {
                     header: "Lang",
                     sortable: true,
                     sortValue: (v) => v.language,
-                    render: (v) => <Badge variant="brand">{v.language.toUpperCase()}</Badge>,
+                    render: (v) => (
+                      <div className="inline-flex items-center gap-1">
+                        <Badge variant="brand">{v.language.toUpperCase()}</Badge>
+                        {v.provider_key === "elevenlabs" && (
+                          <Badge variant="neutral">Multi</Badge>
+                        )}
+                      </div>
+                    ),
                   },
                   {
                     key: "status",
@@ -634,6 +721,21 @@ export function ConfigurationsPage() {
                         className="inline-flex items-center gap-1.5"
                         onClick={(e) => e.stopPropagation()}
                       >
+                        <Button
+                          size="icon"
+                          variant={samplePlayingKey === v.id ? "primary" : "ghost"}
+                          title={samplePlayingKey === v.id ? "Stop voice preview" : "Preview voice sample"}
+                          aria-label={samplePlayingKey === v.id ? "Stop voice preview" : "Preview voice sample"}
+                          loading={sampleLoadingKey === v.id}
+                          leftIcon={
+                            samplePlayingKey === v.id ? (
+                              <Square className="h-3 w-3" />
+                            ) : (
+                              <Play className="h-3.5 w-3.5" />
+                            )
+                          }
+                          onClick={() => void toggleSample(v.id, `/api/v1/admin/voices/${v.id}/preview`)}
+                        />
                         <Button
                           size="icon"
                           variant="ghost"

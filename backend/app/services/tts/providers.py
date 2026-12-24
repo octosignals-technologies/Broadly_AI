@@ -1,4 +1,5 @@
 import base64
+from contextlib import suppress
 from xml.sax.saxutils import escape
 
 import httpx
@@ -147,7 +148,20 @@ class ElevenLabsTTSProvider:
                 headers={"xi-api-key": self.api_key, "Content-Type": "application/json"},
                 json=payload,
             )
-            res.raise_for_status()
+            if res.status_code >= 400:
+                detail = res.text[:300]
+                with suppress(Exception):
+                    err_json = res.json()
+                    raw_detail = err_json.get("detail")
+                    if isinstance(raw_detail, dict) and raw_detail.get("message"):
+                        detail = str(raw_detail["message"])
+                    elif isinstance(raw_detail, str):
+                        detail = raw_detail
+                if res.status_code == 402:
+                    raise RuntimeError(
+                        f"ElevenLabs (402): {detail} — Premade voices or an upgraded ElevenLabs plan may be required."
+                    )
+                raise RuntimeError(f"ElevenLabs ({res.status_code}): {detail}")
             mp3_bytes = res.content
 
         out_bytes = await transcode_audio_bytes(mp3_bytes, "mp3", req.output_format)

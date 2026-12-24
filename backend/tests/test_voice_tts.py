@@ -149,7 +149,6 @@ def test_bcp47_lang_mapping_includes_tamil() -> None:
 
 
 def test_build_tts_notification_handles_success_and_failure() -> None:
-    from types import SimpleNamespace
     from uuid import uuid4
 
     from app.worker.tasks import _build_tts_notification
@@ -175,3 +174,125 @@ def test_build_tts_notification_handles_success_and_failure() -> None:
 
     none_user = SimpleNamespace(station_id=station_id, requested_by_id=None)
     assert _build_tts_notification(none_user, script, voice, succeeded=True) is None
+
+
+@pytest.mark.asyncio
+async def test_sync_elevenlabs_voices_imports_new_account_voices(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import AsyncMock, MagicMock
+
+    import httpx
+
+    from app.api.v1.admin import _sync_elevenlabs_voices
+    from app.models import SupportedLanguage
+
+    class FakeResp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {
+                "voices": [
+                    {
+                        "voice_id": "21m00Tcm4TlvDq8ikWAM",
+                        "name": "Rachel",
+                        "labels": {"gender": "female"},
+                    },
+                    {
+                        "voice_id": "custom_el_voice_1",
+                        "name": "Aria",
+                        "labels": {"gender": "female", "accent": "indian", "use case": "narration"},
+                    },
+                ]
+            }
+
+    class FakeClient:
+        async def __aenter__(self) -> "FakeClient":
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def get(self, url: str, **kwargs: object) -> FakeResp:
+            assert url == "https://api.elevenlabs.io/v1/voices"
+            assert kwargs["headers"]["xi-api-key"] == "sk_test"
+            return FakeResp()
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda timeout=15.0: FakeClient())
+
+    existing_rachel = SimpleNamespace(
+        voice_code="21m00Tcm4TlvDq8ikWAM",
+        language=SupportedLanguage.ENGLISH,
+        capabilities={},
+    )
+    scalars = MagicMock()
+    scalars.all.return_value = [existing_rachel]
+    res = MagicMock()
+    res.scalars.return_value = scalars
+
+    db = AsyncMock()
+    db.execute = AsyncMock(return_value=res)
+    db.add = MagicMock()
+
+    added = await _sync_elevenlabs_voices(db, "sk_test")
+    assert added == 1
+    db.add.assert_called_once()
+    preset = db.add.call_args[0][0]
+    assert preset.provider_key == "elevenlabs"
+    assert preset.voice_code == "custom_el_voice_1"
+    assert preset.display_name == "Aria — ElevenLabs"
+
+
+@pytest.mark.asyncio
+async def test_synthesize_voice_preview_uses_cache_and_style(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from app.models import SupportedLanguage
+    from app.services.tts import preview as preview_mod
+    from app.services.tts.base import TTSSynthesisResult
+
+    calls = 0
+
+    class FakeProvider:
+        async def synthesize(self, req: TTSSynthesisInput) -> TTSSynthesisResult:
+            nonlocal calls
+            calls += 1
+            assert req.output_format == "mp3"
+            assert req.delivery_mode == "rj_expressive"
+            return TTSSynthesisResult(
+                audio_bytes=b"ID3-sample",
+                file_format="mp3",
+                provider_key="edge_tts",
+                characters_billed=len(req.text),
+            )
+
+    async def fake_resolve(_db: object, _key: str) -> FakeProvider:
+        return FakeProvider()
+
+    async def fake_post(raw: bytes, fmt: str, **_kwargs: object) -> tuple[bytes, float]:
+        assert fmt == "mp3"
+        return raw + b"-polished", 2.0
+
+    preview_mod._PREVIEW_CACHE.clear()
+    monkeypatch.setattr(preview_mod, "resolve_tts_provider_from_db", fake_resolve)
+    monkeypatch.setattr(preview_mod, "postprocess_broadcast_audio", fake_post)
+
+    voice = SimpleNamespace(
+        id=uuid4(),
+        provider_key="edge_tts",
+        voice_code="ml-IN-SobhanaNeural",
+        language=SupportedLanguage.MALAYALAM,
+        capabilities={"supports_speed": True, "supports_pitch": True},
+    )
+    db = AsyncMock()
+
+    audio1, mime1 = await preview_mod.synthesize_voice_preview(db, voice, language="ml")
+    audio2, mime2 = await preview_mod.synthesize_voice_preview(db, voice, language="ml")
+    assert mime1 == "audio/mpeg" and mime2 == "audio/mpeg"
+    assert audio1 == b"ID3-sample-polished"
+    assert audio2 == audio1
+    assert calls == 1

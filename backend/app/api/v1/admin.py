@@ -1,6 +1,8 @@
+from contextlib import suppress
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -13,8 +15,11 @@ from app.models import (
     AIProviderConfig,
     AudioAsset,
     AuditEvent,
+    DeliveryMode,
+    ProviderCategory,
     Station,
     StationMembership,
+    SupportedLanguage,
     User,
     VoicePreset,
 )
@@ -30,6 +35,7 @@ from app.schemas.admin import (
     ProviderConfigOut,
     ProviderConfigUpdate,
 )
+from app.services.tts.preview import synthesize_voice_preview
 
 router = APIRouter(prefix="/admin", tags=["platform-admin"])
 
@@ -83,6 +89,125 @@ async def list_provider_configs(
         select(AIProviderConfig).order_by(AIProviderConfig.category.asc(), AIProviderConfig.display_name.asc())
     )
     return [_provider_to_out(c) for c in res.scalars().all()]
+
+
+def _detect_elevenlabs_language(item: dict) -> tuple[SupportedLanguage, list[str]]:
+    """Infer primary Broadly language and verified multilingual codes from ElevenLabs voice metadata."""
+    labels = item.get("labels") if isinstance(item.get("labels"), dict) else {}
+    fine_tuning = item.get("fine_tuning") if isinstance(item.get("fine_tuning"), dict) else {}
+    verified_raw = item.get("verified_languages") if isinstance(item.get("verified_languages"), list) else []
+
+    verified_codes: list[str] = []
+    for entry in verified_raw:
+        if isinstance(entry, dict):
+            code = str(entry.get("language") or "").strip().lower()[:2]
+            if code in {"ml", "ta", "en"} and code not in verified_codes:
+                verified_codes.append(code)
+
+    raw_lang = str(
+        labels.get("language") or fine_tuning.get("language") or ""
+    ).strip().lower()
+    haystack = " ".join(
+        [
+            raw_lang,
+            str(labels.get("accent") or ""),
+            str(item.get("name") or ""),
+            str(item.get("description") or ""),
+        ]
+    ).lower()
+
+    if raw_lang in {"ml", "malayalam"} or "malayalam" in haystack or "kerala" in haystack:
+        return SupportedLanguage.MALAYALAM, verified_codes
+    if raw_lang in {"ta", "tamil"} or "tamil" in haystack or "chennai" in haystack:
+        return SupportedLanguage.TAMIL, verified_codes
+    if verified_codes and verified_codes[0] in {"ml", "ta"}:
+        lang_enum = (
+            SupportedLanguage.MALAYALAM if verified_codes[0] == "ml" else SupportedLanguage.TAMIL
+        )
+        return lang_enum, verified_codes
+    return SupportedLanguage.ENGLISH, verified_codes
+
+
+async def _sync_elevenlabs_voices(db: AsyncSession, api_key: str) -> int:
+    """Fetch voices from the configured ElevenLabs account and seed/refresh VoicePreset rows."""
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        res = await client.get(
+            "https://api.elevenlabs.io/v1/voices",
+            headers={"xi-api-key": api_key},
+        )
+        res.raise_for_status()
+        payload = res.json()
+
+    existing_rows = (
+        await db.execute(select(VoicePreset).where(VoicePreset.provider_key == "elevenlabs"))
+    ).scalars().all()
+    existing_by_code = {v.voice_code: v for v in existing_rows}
+
+    added = 0
+    for item in payload.get("voices", []):
+        voice_id = str(item.get("voice_id") or "").strip()
+        name = str(item.get("name") or "").strip()
+        if not voice_id or not name:
+            continue
+        preview_url = str(item.get("preview_url") or "").strip()
+        detected_lang, verified_codes = _detect_elevenlabs_language(item)
+
+        if voice_id in existing_by_code:
+            existing_preset = existing_by_code[voice_id]
+            if existing_preset is None:
+                continue
+            caps = dict(existing_preset.capabilities or {})
+            caps_changed = False
+            if preview_url and not caps.get("preview_url"):
+                caps["preview_url"] = preview_url
+                caps_changed = True
+            if verified_codes and caps.get("languages") != verified_codes:
+                caps["languages"] = verified_codes
+                caps_changed = True
+            if caps_changed:
+                existing_preset.capabilities = caps
+            if existing_preset.language == SupportedLanguage.ENGLISH and detected_lang != SupportedLanguage.ENGLISH:
+                existing_preset.language = detected_lang
+            continue
+
+        labels = item.get("labels") if isinstance(item.get("labels"), dict) else {}
+        gender = str(labels.get("gender") or "").strip().title() or None
+        accent = str(labels.get("accent") or "").strip()
+        use_case = str(labels.get("use case") or labels.get("use_case") or "").strip()
+        desc_parts = [p for p in [accent, use_case, str(item.get("description") or "").strip()] if p]
+        description = (" · ".join(desc_parts) or "ElevenLabs Multilingual voice")[:280]
+
+        caps_new: dict = {
+            "supports_speed": True,
+            "min_speed": 0.75,
+            "max_speed": 1.25,
+            "supports_pitch": False,
+            "supports_style": False,
+            "supported_formats": ["mp3", "wav"],
+        }
+        if preview_url:
+            caps_new["preview_url"] = preview_url
+        if verified_codes:
+            caps_new["languages"] = verified_codes
+
+        db.add(
+            VoicePreset(
+                provider_key="elevenlabs",
+                voice_code=voice_id,
+                display_name=f"{name} — ElevenLabs"[:160],
+                language=detected_lang,
+                gender=gender[:32] if gender else None,
+                description=description,
+                delivery_modes=[
+                    DeliveryMode.RJ_EXPRESSIVE.value,
+                    DeliveryMode.STANDARD_ANNOUNCEMENT.value,
+                ],
+                capabilities=caps_new,
+            )
+        )
+        existing_by_code[voice_id] = None  # type: ignore[assignment]
+        added += 1
+    return added
 
 
 @router.put("/providers/{provider_key}", response_model=ProviderConfigOut)
@@ -144,9 +269,53 @@ async def update_provider_config(
             },
         )
     )
+    if cfg.provider_key == "elevenlabs" and cfg.is_enabled:
+        plain_key = decrypt_secret(cfg.encrypted_api_key)
+        if plain_key:
+            with suppress(Exception):
+                await _sync_elevenlabs_voices(db, plain_key)
     await db.commit()
     await db.refresh(cfg)
     return _provider_to_out(cfg)
+
+
+@router.post("/providers/elevenlabs/sync-voices")
+async def sync_elevenlabs_voices_endpoint(
+    admin: User = Depends(require_platform_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, int]:
+    """Superadmin: import/sync all voices from the configured ElevenLabs account."""
+    res = await db.execute(
+        select(AIProviderConfig).where(
+            AIProviderConfig.provider_key == "elevenlabs",
+            AIProviderConfig.category == ProviderCategory.TTS,
+        )
+    )
+    cfg = res.scalar_one_or_none()
+    api_key = decrypt_secret(cfg.encrypted_api_key) if cfg else ""
+    if not api_key:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Configure an ElevenLabs API key first before syncing voices",
+        )
+    try:
+        added = await _sync_elevenlabs_voices(db, api_key)
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to fetch voices from ElevenLabs: {exc}",
+        ) from exc
+
+    db.add(
+        AuditEvent(
+            actor_user_id=admin.id,
+            action="admin.elevenlabs_voices_synced",
+            resource_type="voice_preset",
+            details={"added": added},
+        )
+    )
+    await db.commit()
+    return {"added": added}
 
 
 @router.get("/users", response_model=list[AdminUserOut])
@@ -490,3 +659,28 @@ async def update_voice_preset_as_superadmin(
     await db.commit()
     await db.refresh(preset)
     return AdminVoicePresetOut.model_validate(preset)
+
+
+@router.post("/voices/{voice_id}/preview")
+async def preview_voice_preset_as_superadmin(
+    voice_id: UUID,
+    _admin: User = Depends(require_platform_admin),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Superadmin: audition any voice preset from the Voice Catalog."""
+    res = await db.execute(select(VoicePreset).where(VoicePreset.id == voice_id))
+    preset = res.scalar_one_or_none()
+    if not preset:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Voice preset not found")
+
+    try:
+        audio_bytes, media_type = await synthesize_voice_preview(db, preset)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Voice sample preview failed: {exc}",
+        ) from exc
+
+    return Response(content=audio_bytes, media_type=media_type)

@@ -48,3 +48,17 @@ export function getLanguageLabel(language: SupportedLanguage, includeNative = fa
   if (!found) return language.toUpperCase();
   return includeNative ? found.label : found.shortLabel;
 }
+
+export const TTS_PROVIDER_LABELS: Record<string, string> = {
+  lares: "Octo / Lares Studio",
+  elevenlabs: "ElevenLabs",
+  edge_tts: "Edge TTS (Free)",
+  sarvam: "Sarvam AI",
+  google_tts: "Google Cloud TTS",
+  azure_speech: "Azure Speech",
+  local_studio: "Offline Preview",
+};
+
+export function getTtsProviderLabel(providerKey: string): string {
+  return TTS_PROVIDER_LABELS[providerKey] ?? providerKey;
+}

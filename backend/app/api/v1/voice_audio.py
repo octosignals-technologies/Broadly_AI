@@ -31,7 +31,9 @@ from app.schemas.audio import (
     GenerationJobOut,
     VoiceGenerateRequest,
     VoicePresetOut,
+    VoicePreviewRequest,
 )
+from app.services.tts.preview import synthesize_voice_preview
 from app.worker.tasks import enqueue_job
 
 router = APIRouter(prefix="/stations/{station_id}", tags=["voice-audio"])
@@ -98,7 +100,9 @@ async def list_voice_catalog(
         or_(VoicePreset.station_id.is_(None), VoicePreset.station_id == ctx.station.id),
     )
     if language is not None:
-        stmt = stmt.where(VoicePreset.language == language)
+        stmt = stmt.where(
+            or_(VoicePreset.language == language, VoicePreset.provider_key == "elevenlabs")
+        )
     stmt = stmt.order_by(VoicePreset.provider_key.asc(), VoicePreset.display_name.asc())
     voices = (await db.execute(stmt)).scalars().all()
 
@@ -107,11 +111,19 @@ async def list_voice_catalog(
     )
     settings = get_settings()
     configured_keys: set[str] = {"local_studio", "edge_tts"}
-    if settings.LARES_API_KEY.strip():
-        configured_keys.add("lares")
+    lares_cfg: AIProviderConfig | None = None
+    default_provider_key: str | None = None
     for cfg in cfg_res.scalars().all():
+        if cfg.provider_key == "lares":
+            lares_cfg = cfg
         if cfg.is_enabled and decrypt_secret(cfg.encrypted_api_key):
             configured_keys.add(cfg.provider_key)
+            if cfg.is_default:
+                default_provider_key = cfg.provider_key
+    if settings.LARES_API_KEY.strip() and (lares_cfg is None or lares_cfg.is_enabled):
+        configured_keys.add("lares")
+        if lares_cfg and lares_cfg.is_default:
+            default_provider_key = "lares"
 
     items = [
         VoicePresetOut(
@@ -131,12 +143,60 @@ async def list_voice_catalog(
     items.sort(
         key=lambda item: (
             not item.is_configured,
+            item.provider_key != default_provider_key,
             item.provider_key == "local_studio",
             item.provider_key == "edge_tts",
             item.display_name.lower(),
         )
     )
     return items
+
+
+@router.post("/voice/catalog/{voice_id}/preview")
+async def preview_station_voice(
+    voice_id: UUID,
+    payload: VoicePreviewRequest | None = None,
+    ctx: StationContext = Depends(get_station_context),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Synthesize or serve a short cached audio preview for a station-visible VoicePreset."""
+    res = await db.execute(
+        select(VoicePreset).where(
+            VoicePreset.id == voice_id,
+            VoicePreset.is_active.is_(True),
+            or_(VoicePreset.station_id.is_(None), VoicePreset.station_id == ctx.station.id),
+        )
+    )
+    voice = res.scalar_one_or_none()
+    if not voice:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Voice preset not found")
+
+    req = payload or VoicePreviewRequest()
+    target_lang = req.language or voice.language
+    if target_lang != voice.language and voice.provider_key != "elevenlabs":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Selected voice supports '{voice.language.value}', not '{target_lang.value}'",
+        )
+
+    try:
+        audio_bytes, media_type = await synthesize_voice_preview(
+            db,
+            voice,
+            language=target_lang.value,
+            delivery_mode=req.delivery_mode.value,
+            speed=req.speed,
+            pitch=req.pitch,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Voice sample preview failed: {exc}",
+        ) from exc
+
+    return Response(content=audio_bytes, media_type=media_type)
 
 
 @router.post("/voice/generate", response_model=GenerationJobOut, status_code=status.HTTP_202_ACCEPTED)
@@ -194,7 +254,7 @@ async def queue_voice_generation(
     voice = voice_res.scalar_one_or_none()
     if not voice:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Voice preset not found")
-    if voice.language != script.language:
+    if voice.language != script.language and voice.provider_key != "elevenlabs":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Selected voice supports '{voice.language.value}', but script is '{script.language.value}'",

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Headphones, Mic, RefreshCw, Send } from "lucide-react";
+import { Check, Headphones, Mic, RefreshCw, Send, Square, Volume2 } from "lucide-react";
 import {
   Alert,
   AudioPreviewCard,
@@ -22,7 +22,8 @@ import {
   StationOut,
   VoicePresetOut,
 } from "@/lib/api";
-import { formatDuration, getScriptStatusMeta } from "@/lib/scriptFormat";
+import { formatDuration, getScriptStatusMeta, getTtsProviderLabel } from "@/lib/scriptFormat";
+import { useVoiceSamplePlayer } from "@/lib/useVoiceSamplePlayer";
 
 export interface VoiceSynthesisModalProps {
   open: boolean;
@@ -56,7 +57,7 @@ export function VoiceSynthesisModal({
   const [selectedScriptId, setSelectedScriptId] = useState(initialScriptId);
   const [selectedVoiceId, setSelectedVoiceId] = useState("");
   const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>("rj_expressive");
-  const [outputFormat, setOutputFormat] = useState<"mp3" | "wav">("mp3");
+  const [outputFormat, setOutputFormat] = useState<"mp3" | "wav">("wav");
   const [speed, setSpeed] = useState(1.0);
   const [pitch, setPitch] = useState(0.0);
   const [broadcastNormalize, setBroadcastNormalize] = useState(true);
@@ -73,12 +74,21 @@ export function VoiceSynthesisModal({
   );
   const primaryScriptId = targetScriptIds[0] ?? "";
 
+  const {
+    loadingKey: sampleLoadingKey,
+    playingKey: samplePlayingKey,
+    toggleSample,
+    stopSample,
+  } = useVoiceSamplePlayer();
+
   useEffect(() => {
     if (open) {
       setSelectedScriptId(initialScriptIds?.[0] ?? initialScriptId);
       setActiveJobIds([]);
+    } else {
+      stopSample();
     }
-  }, [open, initialScriptId, initialScriptIds]);
+  }, [open, initialScriptId, initialScriptIds, stopSample]);
 
   const stationQuery = useQuery({
     queryKey: ["station", stationId],
@@ -109,11 +119,12 @@ export function VoiceSynthesisModal({
     enabled: Boolean(stationId && open && (!primaryScriptId || scriptDetailQuery.data)),
   });
 
-  const visibleVoices = useMemo(() => {
-    const all = voicesQuery.data ?? [];
-    const ready = all.filter((v) => v.is_configured);
-    return ready.length > 0 ? ready : all;
-  }, [voicesQuery.data]);
+  const configuredVoices = useMemo(
+    () => (voicesQuery.data ?? []).filter((v) => v.is_configured),
+    [voicesQuery.data]
+  );
+
+  const visibleVoices = configuredVoices;
 
   useEffect(() => {
     if (visibleVoices.length === 0) {
@@ -555,19 +566,63 @@ export function VoiceSynthesisModal({
             </Alert>
           )}
 
-          <Dropdown
-            label="Voice"
-            searchable
-            placeholder="Select a voice..."
-            value={selectedVoiceId}
-            onChange={setSelectedVoiceId}
-            options={visibleVoices.map((v) => ({
-              value: v.id,
-              label: v.display_name,
-              description: v.description || undefined,
-              badge: v.gender || v.language.toUpperCase(),
-            }))}
-          />
+          <div className="grid gap-3 sm:grid-cols-12 sm:items-end">
+            <div className="sm:col-span-10">
+              <Dropdown
+                label="Voice"
+                searchable
+                placeholder="Select a voice..."
+                value={selectedVoiceId}
+                onChange={(val) => {
+                  stopSample();
+                  setSelectedVoiceId(val);
+                }}
+                options={visibleVoices.map((v) => ({
+                  value: v.id,
+                  label: v.display_name,
+                  description: v.description || getTtsProviderLabel(v.provider_key),
+                  badge: v.gender || v.language.toUpperCase(),
+                }))}
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <Button
+                type="button"
+                variant={samplePlayingKey === selectedVoiceId ? "primary" : "secondary"}
+                className="w-full"
+                disabled={!selectedVoiceId || Boolean(selectedVoice && !selectedVoice.is_configured)}
+                loading={sampleLoadingKey === selectedVoiceId}
+                leftIcon={
+                  samplePlayingKey === selectedVoiceId ? (
+                    <Square className="h-3 w-3" />
+                  ) : (
+                    <Volume2 className="h-3.5 w-3.5" />
+                  )
+                }
+                onClick={() => {
+                  if (!stationId || !selectedVoiceId) return;
+                  void toggleSample(
+                    selectedVoiceId,
+                    `/api/v1/stations/${stationId}/voice/catalog/${selectedVoiceId}/preview`,
+                    {
+                      language: script?.language,
+                      delivery_mode: deliveryMode,
+                      speed,
+                      pitch,
+                    }
+                  );
+                }}
+              >
+                {samplePlayingKey === selectedVoiceId ? "Stop" : "Sample"}
+              </Button>
+            </div>
+          </div>
+
+          {configuredVoices.length === 0 && !voicesQuery.isLoading && (
+            <Alert variant="warning" title="No Enabled Voices Available">
+              No active voice providers are enabled for this language. Enable a provider in Platform Configurations.
+            </Alert>
+          )}
 
           {selectedVoice && !selectedVoice.is_configured && (
             <Alert variant="info" title="Voice Not Active Yet">
@@ -598,8 +653,8 @@ export function VoiceSynthesisModal({
               value={outputFormat}
               onChange={(v) => setOutputFormat(v as "mp3" | "wav")}
               options={[
-                { value: "mp3", label: "MP3 (Standard Audio)" },
                 { value: "wav", label: "WAV (High Quality)" },
+                { value: "mp3", label: "MP3 (Standard Audio)" },
               ]}
             />
           </div>

@@ -20,11 +20,18 @@ class VoicePresetOut(BaseModel):
     is_configured: bool
 
 
+class VoicePreviewRequest(BaseModel):
+    language: SupportedLanguage | None = None
+    delivery_mode: DeliveryMode = DeliveryMode.RJ_EXPRESSIVE
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+    pitch: float = Field(default=0.0, ge=-10.0, le=10.0)
+
+
 class VoiceGenerateRequest(BaseModel):
     script_id: UUID
     voice_preset_id: UUID
     delivery_mode: DeliveryMode = DeliveryMode.RJ_EXPRESSIVE
-    output_format: Literal["mp3", "wav"] = "mp3"
+    output_format: Literal["mp3", "wav"] = "wav"
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
     pitch: float = Field(default=0.0, ge=-10.0, le=10.0)
     style: str | None = Field(default=None, max_length=60)
